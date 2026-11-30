@@ -77,11 +77,13 @@ done
 case "$STATUS" in backlog|ready) ;; *) fb_die 2 "--status must be backlog or ready" ;; esac
 jq -e '.cards | type == "array" and length > 0' "$CARDS" >/dev/null 2>&1 || fb_die 2 "$CARDS has no cards"
 
-# A card's epic must be an existing epic; checked before the table, so a dry run catches it too.
-BADEPIC="$(jq -r '[.cards[] | select(has("epic")) | select((.epic | type) != "number" or .epic != (.epic | floor) or .epic < 1)
-  | "\(.title // .key): \(.epic | tojson)"] | first // empty' "$CARDS")"
+# A card's epic (null or absent: none) must be an existing epic; checked before the table, so a dry
+# run catches it too. A card that is not an object is left to the checks below.
+BADEPIC="$(jq -r '[.cards[] | select(type == "object" and .epic != null)
+  | select((.epic | type) != "number" or .epic != (.epic | floor) or .epic < 1)
+  | "\(.title // .key): \(.epic | tojson)"] | first // empty' "$CARDS" 2>/dev/null)"
 [ -z "$BADEPIC" ] || fb_die 1 "epic must be a positive integer, got: $BADEPIC; nothing was created"
-EPICS="$(jq -r '[.cards[] | .epic // empty] | unique[]' "$CARDS")"
+EPICS="$(jq -r '[.cards[] | select(type == "object" and .epic != null) | .epic | floor] | unique[]' "$CARDS" 2>/dev/null)"
 if [ -n "$EPICS" ]; then
   fb_load_config
   . "$FLEET_SCRIPTS_DIR/adapters/local/local-lib.sh"
@@ -266,7 +268,7 @@ while IFS= read -r card <&3; do
   title="$(jq -r .title <<<"$card")"
   cargs=(--state "$STATUS" --acceptance-file "$ACC")
   while IFS= read -r l; do [ -n "$l" ] && cargs+=(--label "$l"); done < <(jq -r '(.labels // [])[]' <<<"$card")
-  e="$(jq -r '.epic // empty' <<<"$card")"; [ -z "$e" ] || cargs+=(--epic "$e")
+  e="$(jq -r 'if .epic == null then empty else .epic | floor end' <<<"$card")"; [ -z "$e" ] || cargs+=(--epic "$e")
   while IFS= read -r d; do [ -n "$d" ] && cargs+=(--blocked-by "$d"); done < <(jq -r --argjson refs "$REFS" --arg repo "$FLEET_REPO" '
     .deps[] | ($refs[.] // .)
     | if test("^#[0-9]+$") then .[1:]

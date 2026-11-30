@@ -29,7 +29,7 @@ RES="$(jq -cr --arg m "$FB_MARKER" --arg me "$ME" --arg url "$(fl_url "$1")" --a
       blocked_by: (.blocked_by // []),
       pr_url: (.pr_url // null),
       repo: (.repo // null),
-      epic: (.epic | if type == "number" and . == floor and . > 0 then . else null end),
+      epic: (.epic | if type == "number" and . == floor and . > 0 then floor else null end),
       premise: (.premise as $p
         | if ($p | type) == "object" and ($p.sha | type) == "string" and ($p.sha | test("^[0-9a-f]{40}$"))
              and ($p.at | type) == "string"
