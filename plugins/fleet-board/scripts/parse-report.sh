@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # parse-report.sh - validate a fleet-board role report and convert it to JSON.
 #
-# Usage: parse-report.sh [--role implementor|reviewer|fixer|stage-reviewer|merger|checker]
-#                        [--mode after_merge|refusal|check|draft] [--commits-since-review <n>] <file>
+# Usage: parse-report.sh [--role implementor|reviewer|fixer|stage-reviewer|merger|checker|architect]
+#                        [--mode after_merge|refusal|check|draft|record] [--commits-since-review <n>] <file>
 #
 # The report shape. This script is the enforced definition; the role
 # agents and the manager follow it (line rules: see Pass 1 below):
@@ -43,7 +43,15 @@
 # ## Proposed scope, ## Proposed acceptance and optionally ## Repro
 # "- `<command>` :: failed|passed :: <output>". The checker's JSON adds card,
 # evidence, summary, proposal, why and repro as the status needs.
-# --mode is accepted only with --role merger and --role checker.
+# The architect (the record session after a child of an epic merges) needs --mode
+# record and Status recorded|no_change. Its role sections, all required (a present
+# but empty one counts as missing): ## Built (a paragraph), ## Decisions and
+# ## Departures ("- " bullets, or the single word none), ## Design (revised or
+# unchanged), ## Intent (holds, or a paragraph) and ## Affects (card references C<n>
+# or #<n>, separated by spaces or commas, or none). no_change carries no decision,
+# departure, revised design or affected card. The JSON adds built, decisions,
+# departures, design, intent (null for holds) and affects (card numbers).
+# --mode is accepted only with --role merger, --role checker and --role architect.
 # Section contents are checked whenever a section is present, with or without
 # --role.
 #
@@ -62,7 +70,7 @@
 set -uo pipefail
 unset CDPATH
 
-USAGE="usage: parse-report.sh [--role implementor|reviewer|fixer|stage-reviewer|merger|checker] [--mode after_merge|refusal|check|draft] [--commits-since-review <n>] <file>"
+USAGE="usage: parse-report.sh [--role implementor|reviewer|fixer|stage-reviewer|merger|checker|architect] [--mode after_merge|refusal|check|draft|record] [--commits-since-review <n>] <file>"
 
 ROLE=""
 MODE=""
@@ -107,7 +115,7 @@ if [ -z "$FILE" ]; then
 fi
 
 case "$ROLE" in
-  ""|implementor|reviewer|fixer|stage-reviewer|merger|checker) ;;
+  ""|implementor|reviewer|fixer|stage-reviewer|merger|checker|architect) ;;
   *)
     echo "parse-report: unknown role: $ROLE" >&2
     echo "parse-report: $USAGE" >&2
@@ -132,6 +140,16 @@ case "$ROLE:$MODE" in
     exit 2
     ;;
   checker:*)
+    echo "parse-report: unknown mode: $MODE" >&2
+    echo "parse-report: $USAGE" >&2
+    exit 2
+    ;;
+  architect:record) ;;
+  architect:"")
+    echo "parse-report: role architect needs --mode record" >&2
+    exit 2
+    ;;
+  architect:*)
     echo "parse-report: unknown mode: $MODE" >&2
     echo "parse-report: $USAGE" >&2
     exit 2
@@ -344,6 +362,16 @@ role == "checker" && (sec == "Card" || sec == "Evidence" || sec == "What changed
   else print "rep\t" t
   next
 }
+role == "architect" && (sec == "Built" || sec == "Decisions" || sec == "Departures" || sec == "Design" || sec == "Intent" || sec == "Affects") {
+  if (t == "") next
+  if (sec == "Built") print "abt\t" t
+  else if (sec == "Decisions") print "adc\t" t
+  else if (sec == "Departures") print "adp\t" t
+  else if (sec == "Design") print "ads\t" t
+  else if (sec == "Intent") print "ain\t" t
+  else print "aaf\t" t
+  next
+}
 sec == "PR" {
   if (!pr_seen && match(line, /#[0-9]+/)) { print "pr\t" substr(line, RSTART + 1, RLENGTH - 1); pr_seen = 1 }
   next
@@ -470,6 +498,7 @@ VER_LINE=""
 BUG_ERRORS=0
 SHAPE_ERRORS=()
 CARD_COUNT=0; CARD_N=""; EVL=(); WCH=""; PSC=""; PAC=""; WHY=""; REP=()
+A_BUILT=""; A_DEC=""; A_DEP=""; A_DES=""; A_INT=""; A_AFF=""
 NL='
 '
 while IFS= read -r rec; do
@@ -488,6 +517,12 @@ while IFS= read -r rec; do
     psc) PSC="${PSC:+$PSC$NL}$rest" ;;
     pac) PAC="${PAC:+$PAC$NL}$rest" ;;
     why) WHY="${WHY:+$WHY$NL}$rest" ;;
+    abt) A_BUILT="${A_BUILT:+$A_BUILT$NL}$rest" ;;
+    adc) A_DEC="${A_DEC:+$A_DEC$NL}$rest" ;;
+    adp) A_DEP="${A_DEP:+$A_DEP$NL}$rest" ;;
+    ads) A_DES="${A_DES:+$A_DES$NL}$rest" ;;
+    ain) A_INT="${A_INT:+$A_INT$NL}$rest" ;;
+    aaf) A_AFF="${A_AFF:+$A_AFF$NL}$rest" ;;
   esac
 done <<EOF
 $RECORDS
@@ -505,6 +540,7 @@ if has_section "Status"; then
     done|blocked|clean|findings|not_reproducible) ;;
     retry|fix|attention) [ -n "$ROLE" ] || ERRORS+=("unknown status: $STATUS") ;;
     go|needs|built|stale|duplicate|fixed|drafted) [ "$ROLE" = checker ] || ERRORS+=("unknown status: $STATUS") ;;
+    recorded|no_change) [ "$ROLE" = architect ] || ERRORS+=("unknown status: $STATUS") ;;
     *) ERRORS+=("unknown status: $STATUS") ;;
   esac
   # Status values by role; an unknown word is reported once, above.
@@ -516,6 +552,11 @@ if has_section "Status"; then
       case "$MODE:$STATUS" in
         check:go|check:needs|check:built|check:stale|draft:duplicate|draft:fixed|draft:drafted) ;;
         *) ERRORS+=("checker status $STATUS is not allowed in mode $MODE") ;;
+      esac ;;
+    architect:*)
+      case "$MODE:$STATUS" in
+        record:recorded|record:no_change) ;;
+        *) ERRORS+=("architect status $STATUS is not allowed in mode $MODE") ;;
       esac ;;
     merger:*)
       case "$MODE:$STATUS" in
@@ -652,6 +693,66 @@ EOT
   esac
 fi
 
+# The architect's role sections. A_DECS, A_DEPS hold the bullets (one per line),
+# A_INTENT the paragraph ("" for holds), A_AFFECTS the card numbers.
+A_DECS=""; A_DEPS=""; A_INTENT=""; A_AFFECTS=""
+if [ "$ROLE" = architect ]; then
+  a_need() { has_section "$1" && [ -n "$2" ] || { ERRORS+=("architect report needs ## $1"); return 1; }; }
+  # a_bullets <section> <lines>: prints the bullet texts; "none" or "- none" alone prints
+  # nothing. A none among bullets, or a line that is not a "- " bullet, is refused.
+  a_bullets() {
+    local line out="" bad=0
+    case "$2" in none|"- none") return 0 ;; esac
+    while IFS= read -r line; do
+      case "$line" in
+        "- none") bad=1 ;;
+        "- "*) line="${line#- }"; line="${line#"${line%%[! ]*}"}"; out="${out:+$out$NL}$line" ;;
+        *) bad=1 ;;
+      esac
+    done <<EOT
+$2
+EOT
+    [ "$bad" -eq 0 ] || return 1
+    printf '%s' "$out"
+  }
+  if a_need "Built" "$A_BUILT"; then :; fi
+  if a_need "Decisions" "$A_DEC"; then
+    A_DECS="$(a_bullets Decisions "$A_DEC")" || ERRORS+=("## Decisions must be bullets or none")
+  fi
+  if a_need "Departures" "$A_DEP"; then
+    A_DEPS="$(a_bullets Departures "$A_DEP")" || ERRORS+=("## Departures must be bullets or none")
+  fi
+  if a_need "Design" "$A_DES"; then
+    case "$A_DES" in revised|unchanged) ;; *) ERRORS+=("## Design must be revised or unchanged") ;; esac
+  fi
+  if a_need "Intent" "$A_INT"; then
+    # "holds", in any case and with one closing full stop, is holds; anything else is the paragraph
+    case "$(printf '%s' "$A_INT" | tr '[:upper:]' '[:lower:]')" in holds|holds.) ;; *) A_INTENT="$A_INT" ;; esac
+  fi
+  if a_need "Affects" "$A_AFF"; then
+    if [ "$A_AFF" != none ]; then
+      a_ok=1
+      # one ref per line (never word-split by the shell, so a * cannot glob)
+      while IFS= read -r ref; do
+        [ -n "$ref" ] || continue
+        case "$ref" in
+          C[0-9]*|"#"[0-9]*)
+            n="${ref#?}"
+            case "$n" in ''|*[!0-9]*|0*) a_ok=0 ;; *) A_AFFECTS="${A_AFFECTS:+$A_AFFECTS }$n" ;; esac ;;
+          *) a_ok=0 ;;
+        esac
+      done <<EOT
+$(printf '%s\n' "$A_AFF" | tr ', ' '\n\n')
+EOT
+      [ -n "$A_AFFECTS" ] || a_ok=0
+      [ "$a_ok" -eq 1 ] || { ERRORS+=("## Affects must list cards (C<n> or #<n>) or none"); A_AFFECTS=""; }
+    fi
+  fi
+  if [ "$STATUS" = no_change ] && { [ -n "$A_DECS" ] || [ -n "$A_DEPS" ] || [ "$A_DES" = revised ] || [ -n "$A_AFFECTS" ]; }; then
+    ERRORS+=("architect status no_change cannot carry decisions, departures, a revised design or affected cards")
+  fi
+fi
+
 if [ "${#ERRORS[@]}" -gt 0 ]; then
   for e in "${ERRORS[@]}"; do
     echo "parse-report: $e" >&2
@@ -663,6 +764,8 @@ fi
 printf '%s\n%s\n' "$RECORDS" "$EXTRA" | jq -Rn \
   --arg role "$ROLE" \
   --arg card_n "$CARD_N" --arg why "$WHY" --arg wch "$WCH" --arg psc "$PSC" --arg pac "$PAC" \
+  --arg a_built "$A_BUILT" --arg a_decs "$A_DECS" --arg a_deps "$A_DEPS" --arg a_des "$A_DES" \
+  --arg a_intent "$A_INTENT" --arg a_affects "$A_AFFECTS" \
   --arg ver_line "$VER_LINE" \
   --arg ver_cmd "$VER_CMD" \
   --arg ver_num "$VER_NUM" '
@@ -710,6 +813,12 @@ printf '%s\n%s\n' "$RECORDS" "$EXTRA" | jq -Rn \
                     then recs("res") | map({finding: .[1], outcome: (.[2] // ""), why: ((.[3] // "") | nul)})
                     else null end)
     }
+  + (if $role != "architect" then {} else
+      def lines: split("\n") | map(select(length > 0));
+      {built: $a_built, decisions: ($a_decs | lines), departures: ($a_deps | lines), design: $a_des,
+       intent: (if $a_intent == "" then null else $a_intent end),
+       affects: ($a_affects | split(" ") | map(select(length > 0) | tonumber) | unique)}
+    end)
   + (if $role != "checker" then {} else
       (($pac | split("\n") | map(select(startswith("- ")) | .[2:] | sub("^ +"; "") | sub(" +$"; ""))) ) as $acc
       | ({scope: $psc, acceptance: $acc}) as $prop
