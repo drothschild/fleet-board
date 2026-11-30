@@ -502,6 +502,33 @@ for c in "X=1 cat scripts/epic.sh" \
   assert_silent_allow "G5 round 1 allows: $c"
 done
 
+
+# G5 review round 2
+setup_case human
+card_routes > "$ROUTES"
+for c in "bash -s set-intent 1 f < scripts/epi?.sh" \
+         "bash -s set-intent 1 f < scripts/e*.sh" \
+         "bash -s set-intent 1 f 0<scripts/[e]pic.sh" \
+         ". /dev/stdin set-intent 1 f < scripts/epi[c].sh" \
+         'bash -c "`cat scripts/epic.sh`" x set-intent 1 f' \
+         "bash <(cat scripts/epic.sh) set-intent 1 f" \
+         "cat scripts/e*.sh | bash -s set-intent 1 f" \
+         "bash scripts/????.sh set-intent 1 f" \
+         "bash -x scripts/*.sh set-intent 1 f" \
+         "timeout 9 scripts/*.sh set-intent 1 f" \
+         "echo hi; scripts/????.sh set-intent 1 f"; do
+  run_hook bash.json "$c"
+  assert_blocked "G5 round 2 blocks: $c" "$G5MSG"
+done
+for c in "rm -rf build/*" "rm -f /tmp/x/*" "mv build/* out/" "cp -r src/* dest/" "du -sh *" "touch *" \
+         "git checkout -- *" "chmod +x scripts/*.sh" "git add plugins/fleet-board/scripts/*.sh" \
+         "ls scripts/*.sh | head -3" \
+         "if true; then cat scripts/epic.sh; fi | head -2" \
+         "for f in scripts/*.sh; do bash -n \$f; done"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 round 2 allows: $c"
+done
+
 # ---------------------------------------------------------------------------
 # AC4.1 + AC4.3 shell-syntax-cannot-bypass
 setup_case human
