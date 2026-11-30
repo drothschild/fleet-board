@@ -294,8 +294,8 @@ no file here. The gate's residual bypasses and false positives are listed in the
   after a child of an epic merges; no `--mode`, or another mode, is a usage error (exit 2). Status recorded|no_change
   (`architect status <s> is not allowed in mode record`). Role sections, all required, an empty one counting as
   missing (`architect report needs ## <section>`): `## Built` (a paragraph), `## Decisions` and `## Departures` (`- `
-  bullets or the single word `none`, else `## <section> must be bullets or none`), `## Design` (`revised` or
-  `unchanged`), `## Intent` (`holds`, or a paragraph) and `## Affects` (`C<n>` or `#<n>` refs separated by spaces or
+  bullets, or `none` / `- none` alone, else `## <section> must be bullets or none`), `## Design` (`revised` or
+  `unchanged`), `## Intent` (`holds`, any case, an optional closing full stop; or a paragraph) and `## Affects` (`C<n>` or `#<n>` refs separated by spaces or
   commas, or `none`). `no_change` carries no decision, departure, revised design or affected card. The JSON adds
   `built`, `decisions`, `departures`, `design`, `intent` (null for `holds`) and `affects` (sorted, distinct card numbers).
 - **Provider stages** (`scripts/stage-review.sh <n> <pr> --stage <name> --round <r>

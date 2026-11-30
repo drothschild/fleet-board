@@ -698,13 +698,15 @@ fi
 A_DECS=""; A_DEPS=""; A_INTENT=""; A_AFFECTS=""
 if [ "$ROLE" = architect ]; then
   a_need() { has_section "$1" && [ -n "$2" ] || { ERRORS+=("architect report needs ## $1"); return 1; }; }
-  # a_bullets <section> <lines>: prints the bullet texts; "none" alone prints nothing
+  # a_bullets <section> <lines>: prints the bullet texts; "none" or "- none" alone prints
+  # nothing. A none among bullets, or a line that is not a "- " bullet, is refused.
   a_bullets() {
     local line out="" bad=0
-    [ "$2" = none ] && return 0
+    case "$2" in none|"- none") return 0 ;; esac
     while IFS= read -r line; do
       case "$line" in
-        "- "*) line="${line#- }"; line="${line#"${line%%[! ]*}"}"; [ -n "$line" ] || bad=1; out="${out:+$out$NL}$line" ;;
+        "- none") bad=1 ;;
+        "- "*) line="${line#- }"; line="${line#"${line%%[! ]*}"}"; out="${out:+$out$NL}$line" ;;
         *) bad=1 ;;
       esac
     done <<EOT
@@ -724,7 +726,8 @@ EOT
     case "$A_DES" in revised|unchanged) ;; *) ERRORS+=("## Design must be revised or unchanged") ;; esac
   fi
   if a_need "Intent" "$A_INT"; then
-    [ "$A_INT" = holds ] || A_INTENT="$A_INT"
+    # "holds", in any case and with one closing full stop, is holds; anything else is the paragraph
+    case "$(printf '%s' "$A_INT" | tr '[:upper:]' '[:lower:]')" in holds|holds.) ;; *) A_INTENT="$A_INT" ;; esac
   fi
   if a_need "Affects" "$A_AFF"; then
     if [ "$A_AFF" != none ]; then
