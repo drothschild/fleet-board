@@ -105,9 +105,10 @@ glob_hits() {
 glob_runs() {
   local w at=1 wrap=0 IFS=$' \t\n'
   set -f
-  for w in $(printf '%s' "$1" | sed 's/[;&|()<>`]/ ; /g'); do
+  for w in $(printf '%s' "$1" | tr '\n' ';' | sed 's/[;&|()<>`]/ ; /g'); do
     case "$w" in
       ';') at=1; wrap=0; continue ;;
+      -exec|-execdir|-ok|-okdir|run) wrap=1; continue ;;
     esac
     if [ $at = 1 ]; then
       case "$w" in
@@ -115,7 +116,7 @@ glob_runs() {
       esac
       at=0
       case "$w" in *[\*\?\[]*|*'{'*) pattern_match "$w"; [ "$PAT_EPIC" = 0 ] || { set +f; return 0; } ;; esac
-      case "${w##*/}" in bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs) wrap=1 ;; esac
+      case "${w##*/}" in bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs|eval) wrap=1 ;; esac
       continue
     fi
     if [ $wrap = 1 ]; then
@@ -158,7 +159,7 @@ OUT="$(jq -r '
     else "" end' <<<"$PAYLOAD" 2>/dev/null)" || exit 0
 case "$OUT" in
   K*) CMD="${OUT#K}" ;;
-  G*) glob_hits "${OUT%%$US*}" || exit 0; CMD="${OUT#*$US}" ;;
+  G*) GT="${OUT#G}"; glob_hits "${GT%%$US*}" || exit 0; CMD="${OUT#*$US}" ;;
   *) exit 0 ;;
 esac
 [ -n "$CMD" ] || exit 0
@@ -452,14 +453,18 @@ seg_reader() {
 
 # runs_pos I: word I is where a command runs a script: the command word, or the first
 # word after a shell or wrapper (bash, sh, zsh, dash, ksh, ., source, exec, command,
-# env, nohup, timeout, nice, sudo, xargs) with only options, numbers and assignments
-# between. A pattern for any script (*.sh) elsewhere is an argument (rm build/*).
+# env, nohup, timeout, nice, sudo, xargs, eval) with only options, numbers and
+# assignments between, or the word after find's -exec or git bisect's run. A pattern for any script (*.sh) elsewhere is an argument (rm build/*).
 runs_pos() {
   local i=$1 j
   seg_reader
   [ "$i" -eq "$SEG_CW" ] && return 0
+  # find -exec, git bisect run: the word after runs
+  case "${TOK[i-1]:-}:${TOK[SEG_CW]##*/}" in
+    -exec:find|-execdir:find|-ok:find|-okdir:find|run:git) return 0 ;;
+  esac
   case "${TOK[SEG_CW]##*/}" in
-    bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs) ;;
+    bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs|eval) ;;
     *) return 1 ;;
   esac
   j=$((SEG_CW + 1))
@@ -514,7 +519,9 @@ pattern_word() {
   [ "$PAT_GH" = 0 ] || parse_gh "$2" 0
   case "$PAT_EPIC" in
     1) parse_epic "$2" ;;
-    2) runs_pos "$2" && parse_epic "$2" ;;
+    # a pattern for any script with no word after it gives epic.sh no verb (the
+    # quoted '*.sh' of find -name is lexed again as a command of its own)
+    2) runs_pos "$2" && [ -n "${TOK[$2+1]:-}" ] && parse_epic "$2" ;;
   esac
   [ "$PAT_MOVE" = 0 ] && return 0
   card_like "${TOK[$2+1]:-}" || return 0
@@ -774,14 +781,14 @@ if [ "$EPIC_KW" = 1 ]; then
   case "$LOW" in
     *'<'*)
       while IFS= read -r rt; do
-        rt="${rt#<}"; rt="${rt#"${rt%%[![:space:]]*}"}"
+        rt="${rt#<}"; rt="${rt#>}"; rt="${rt#"${rt%%[![:space:]]*}"}"
         case "$rt" in
           *epic.sh*) add_shape "epic${US}" "${SDIRS[0]}" "${SDYN[0]}"; break ;;
           *[\*\?\[]*|*'{'*)
             pattern_match "$rt"
             [ "$PAT_EPIC" = 0 ] || { add_shape "epic${US}" "${SDIRS[0]}" "${SDYN[0]}"; break; } ;;
         esac
-      done <<<"$(printf '%s' "$LOW" | grep -oE '<[[:space:]]*[^[:space:];&|()<>]+')"
+      done <<<"$(printf '%s' "$LOW" | grep -oE '<>?[[:space:]]*[^[:space:];&|()<>]+')"
       ;;
   esac
 fi
