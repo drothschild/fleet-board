@@ -531,6 +531,28 @@ for c in "rm -rf build/*" "rm -f /tmp/x/*" "mv build/* out/" "cp -r src/* dest/"
   assert_silent_allow "G5 round 2 allows: $c"
 done
 
+
+# G5 review round 3
+setup_case human
+card_routes > "$ROUTES"
+NLC=$'\n'
+for c in "bash -s set-intent 1 f <> scripts/epic.sh" \
+         "bash -s set-intent 1 f 0<>scripts/epi?.sh" \
+         "scripts/[!dinl]???.sh create --title-file f" \
+         "echo hi${NLC}scripts/[!dinl]???.sh create --title-file f" \
+         "cd scripts${NLC}./[!dinl]???.sh create --title-file f" \
+         "echo hi${NLC}bash scripts/*.sh create --title-file f" \
+         "eval scripts/[!dinl]???.sh create --title-file f" \
+         "find scripts -maxdepth 0 -exec scripts/[!dinl]???.sh create --title-file f ';'" \
+         "git bisect run scripts/[!dinl]???.sh create --title-file f"; do
+  run_hook bash.json "$c"
+  assert_exit "G5 round 3 blocks: $c: exit 2" 2
+done
+for c in "find . -name '*.sh'" "sudo rm -rf build/*" "bash -c 'rm build/*'"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 round 3 allows: $c"
+done
+
 # ---------------------------------------------------------------------------
 # AC4.1 + AC4.3 shell-syntax-cannot-bypass
 setup_case human
