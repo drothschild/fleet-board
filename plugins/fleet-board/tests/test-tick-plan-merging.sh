@@ -272,4 +272,38 @@ assert_jq "merging drift stage: stage records at an older head covered only by a
 merging_drift_stage nonmerge
 assert_jq "merging drift stage: stage records at an older head with a non-merge commit after them plans skip" "$(card 12 action)" '"skip"'
 
+
+# --- epics: a merged child of an epic that is not recorded plans record_epic --------------------
+REC='{"action":"record_epic","reason":"merged child of E1 is not recorded","epic":1,"state":"done"}'
+epic_case "$EPICS_ON"; run_check "$SCRIPT"
+assert_jq "epic-pending: a record_epic row for 7" '.cards[] | select(.number == 7) | {action, reason, epic, state}' "$REC"
+assert_jq "epic-pending: card 12 is still planned" '[.cards[] | select(.number == 12) | .action]' '["start"]'
+assert_jq "epic-pending: no warning" '[.warnings[] | select(test("epic"))]' '[]'
+EPIC_RECORDED=1 epic_case "$EPICS_ON"; run_check "$SCRIPT"
+assert_jq "epic-recorded: no row for 7" '[.cards[] | select(.number == 7)]' '[]'
+epic_case; run_check "$SCRIPT"
+assert_jq "epic-off: no row for 7" '[.cards[] | select(.number == 7)]' '[]'
+setup_case ready-start "$EPICS_ON"; run_check "$SCRIPT"
+assert_jq "epic-no-dir: no record_epic row" '[.cards[] | select(.action == "record_epic")]' '[]'
+assert_jq "epic-no-dir: no warning" '[.warnings[] | select(test("epic"))]' '[]'
+epic_case "$EPICS_ON"; run_check "$SCRIPT"
+BASE_CARDS="$(jqc '[.cards[] | select(.number != 7)]')"
+chmod 000 "$REPO/.fleet-board/epics"; run_check "$SCRIPT"; chmod 755 "$REPO/.fleet-board/epics"
+assert_jq "epic-pending-fails: no record_epic row" '[.cards[] | select(.action == "record_epic")]' '[]'
+assert_eq "epic-pending-fails: every other row as without it" "$(jqc '.cards')" "$BASE_CARDS"
+assert_jq "epic-pending-fails: one warning" '[.warnings[] | select(test("epic"))] | length' '1'
+epic_case "$EPICS_ON"; run_check "$SCRIPT" --candidates
+assert_jq "epic-candidates: the row for 7 with epic 1" '.candidates[] | select(.number == 7) | {action, epic, state}' \
+  '{"action":"record_epic","epic":1,"state":"done"}'
+epic_case "$EPICS_ON"; run_check "$SCRIPT" --candidates --card 7
+assert_jq "epic-one-card: the record_epic row" '[.candidates[] | {number, action, epic}]' '[{"number":7,"action":"record_epic","epic":1}]'
+epic_case "$EPICS_ON"; run_check "$SCRIPT" --settle-merge 7
+assert_jq "epic-settle: no record_epic row" '[.cards[] | select(.action == "record_epic")]' '[]'
+EPIC_TWO=1 epic_case "$EPICS_ON"; run_check "$SCRIPT"
+assert_jq "epic-two-epics: a row for each" '[.cards[] | select(.action == "record_epic") | {number, epic}]' '[{"number":7,"epic":1},{"number":9,"epic":2}]'
+setup_case ready-start
+assert_eq "epic-default-lib: the case config sets epics.record false" "$(grep -A1 '^epics:' "$REPO/.fleet-board.yml" | tr -d ' \n')" "epics:record:false"
+setup_case ready-start "$EPICS_ON"
+assert_eq "epic-default-lib: extra YAML keeps true" "$(grep -A1 '^epics:' "$REPO/.fleet-board.yml" | tr -d ' \n')" "epics:record:true"
+
 tp_finish

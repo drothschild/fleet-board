@@ -165,6 +165,20 @@ def begin(b, action, **kw):
     return b.driver.begin(candidate(action, **kw))
 
 
+
+def test_begin_copies_the_epic_of_the_row(base):
+    b = board_for(base, 'in_review')
+    started = begin(b, 'block', state='in_review', reason='r', epic=1)
+    assert started.action.epic == 1, started.action
+    sub = Path(base) / 'bad'
+    sub.mkdir()
+    b = board_for(sub, 'in_review')
+    assert begin(b, 'block', state='in_review', reason='r', epic='1').action.epic is None
+    sub = Path(base) / 'none'
+    sub.mkdir()
+    b = board_for(sub, 'in_review')
+    assert begin(b, 'block', state='in_review', reason='r').action.epic is None
+
 def test_start_runs_setup_and_returns_a_session(base):
     b = board_for(base)
     b.stubs['worktree.sh'] = ok(b.worktree + '\n')

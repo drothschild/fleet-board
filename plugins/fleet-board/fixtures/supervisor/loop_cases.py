@@ -1115,6 +1115,17 @@ class ReadOnlyScope(LoopCase):
         finally:
             self.sup.state.active.pop(77, None)
 
+    def test_a_running_claim_carries_its_epic(self):
+        from supervisor.state import Action
+        self.sup.state.active[78] = Action(card=78, action='record_epic', column='done', role=None,
+                                           provider='claude', paths=[], started_at=0.0, started_mono=0.0, epic=1)
+        try:
+            self.assertEqual(self.sup._active_claims(),
+                             [{'number': 78, 'provider': 'claude', 'paths': [], 'action': 'record_epic',
+                              'stage': None, 'epic': 1}])
+        finally:
+            self.sup.state.active.pop(78, None)
+
 
 class StackedAncestors(LoopCase):
     """The loop hands a stacked card's ancestors to the scheduler (characterization: the code predates these)."""
