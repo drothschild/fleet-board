@@ -34,6 +34,7 @@ class Action:
     stage: Any = None   # a review_stage action's stage name: one card's reviewers run together, one per stage
     review_pass: Any = None  # a review_stage action's pass of required_passes: two passes of one stage run together
     work_column: Any = None  # the column the card is in while the role session runs; set in _launch and by the merge lane
+    epic: Any = None    # a record_epic action's epic id: one runs per epic at a time
 
 
 def ledger_column(action):

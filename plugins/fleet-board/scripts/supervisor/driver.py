@@ -778,6 +778,7 @@ class CardDriver:
                         started_at=self.clock(), started_mono=time.monotonic(),
                         stage=(row['stage'].get('name') if isinstance(row.get('stage'), dict) else row.get('stage')),
                         review_pass=row.get('pass') if _posint(row.get('pass')) else None,
+                        epic=row.get('epic') if _posint(row.get('epic')) else None,
                         kind='role' if action_name in ROLE_ACTIONS else 'script')
         if not _posint(number):
             self.state.event('action_failed', card=number, action=action_name, error='invalid number: %s' % (number,))
