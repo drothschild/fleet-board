@@ -297,8 +297,10 @@ assert_jq "epic-candidates: the row for 7 with epic 1" '.candidates[] | select(.
   '{"action":"record_epic","epic":1,"state":"done"}'
 epic_case "$EPICS_ON"; run_check "$SCRIPT" --candidates --card 7
 assert_jq "epic-one-card: the record_epic row" '[.candidates[] | {number, action, epic}]' '[{"number":7,"action":"record_epic","epic":1}]'
-epic_case "$EPICS_ON"; run_check "$SCRIPT" --settle-merge 7
+# settle card 12, so card 7 is not in the plan for another reason
+epic_case "$EPICS_ON"; run_check "$SCRIPT" --settle-merge 12
 assert_jq "epic-settle: no record_epic row" '[.cards[] | select(.action == "record_epic")]' '[]'
+assert_jq "epic-settle: card 12 is settled" '[.cards[] | .number]' '[12]'
 EPIC_TWO=1 epic_case "$EPICS_ON"; run_check "$SCRIPT"
 assert_jq "epic-two-epics: a row for each" '[.cards[] | select(.action == "record_epic") | {number, epic}]' '[{"number":7,"epic":1},{"number":9,"epic":2}]'
 setup_case ready-start
