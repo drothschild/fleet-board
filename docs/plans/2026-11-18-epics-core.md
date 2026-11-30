@@ -123,12 +123,12 @@ usage:                        no verb, unknown verb, read with no id, set-state 
 
 **Files:**
 - Create: `tests/test-epic-card-field.sh`
-- Modify: `scripts/board-create.sh`, `scripts/adapters/local/create.sh`, `scripts/adapters/local/edit.sh`, `scripts/adapters/local/read.sh`, `scripts/adapters/local/list.sh`, `scripts/adapters/local/local-lib.sh`, `scripts/import-plan.sh`, `tests/test-board-local.sh`, `CLAUDE.md`
+- Modify: `scripts/board-create.sh`, `scripts/adapters/local/create.sh`, `scripts/adapters/local/edit.sh`, `scripts/adapters/local/read.sh`, `scripts/adapters/local/list.sh`, `scripts/adapters/local/epic-lib.sh`, `scripts/import-plan.sh`, `tests/test-board-local.sh`, `CLAUDE.md`
 
 **Interfaces:**
 - Consumes: `fl_epic_exists` (Task 1).
 - Produces: card field `epic`: a positive integer, or absent. A value that is not a positive integer is read as absent.
-- Produces: `fl_check_epic <id|"">` in `local-lib.sh`: exit 2 with `epic E<id> does not exist` unless the value is empty or names an existing epic.
+- Produces: `fl_check_epic <id|"">` in `adapters/local/epic-lib.sh`, beside the `fl_epic_exists` it calls (epic-lib.sh is sourced after local-lib.sh, so local-lib.sh never depends on it): exit 2 with `epic must be a positive integer, got: <v>` for a value that is not one, and exit 2 with `epic E<id> does not exist` unless the value is empty or names an existing epic. `create.sh`, `edit.sh` and `import-plan.sh` source epic-lib.sh.
 - Produces: `board-create.sh ... --epic <id>` and `adapters/local/create.sh --epic <id>`; `adapters/local/edit.sh --epic <id>`, where an empty value clears the field. Setting or clearing `epic` alone does not change the card's `premise`.
 - Produces: `board-read.sh` returns `epic` (the id or null). `board-list.sh` rows gain `epic` the same way.
 - Produces: `import-plan.sh` reads an optional `epic` (an id) on each card of the cards file and passes `--epic` to `board-create.sh`. A cards file naming an epic that does not exist stops the run before anything is created, as a lint failure does.
