@@ -803,6 +803,32 @@ for f in no-change-carries no-change-revised no-change-affects; do
   assert_stderr_line "architect $f: message" "parse-report: architect status no_change cannot carry decisions, departures, a revised design or affected cards"
 done
 
+
+# review round 1: rules the first fixtures left unpinned
+run_parse --role architect --mode record "$REPORTS/architect-no-change-departs.md"
+assert_exit "architect no_change with a departure: exit 1" 1
+assert_stderr_line "architect no_change with a departure: message" "parse-report: architect status no_change cannot carry decisions, departures, a revised design or affected cards"
+run_parse --role architect --mode record "$REPORTS/architect-bad-departures.md"
+assert_exit "architect departures with a prose line: exit 1" 1
+assert_stderr_line "architect departures with a prose line: message" "parse-report: ## Departures must be bullets or none"
+for f in affects-leading-zero affects-zero; do
+  run_parse --role architect --mode record "$REPORTS/architect-$f.md"
+  assert_exit "architect $f: exit 1" 1
+  assert_stderr_line "architect $f: message" "parse-report: ## Affects must list cards (C<n> or #<n>) or none"
+done
+run_parse --role architect --mode record "$REPORTS/architect-affects-unsorted.md"
+assert_jq "architect affects unsorted with a repeat: sorted and distinct" '.affects == [12, 14]'
+run_parse --role architect --mode record "$REPORTS/architect-none-mixed.md"
+assert_exit "architect none mixed with bullets: exit 1" 1
+assert_stderr_line "architect none mixed with bullets: message" "parse-report: ## Decisions must be bullets or none"
+run_parse --role architect --mode record "$REPORTS/architect-dash-none.md"
+assert_exit "architect - none alone means none: exit 0" 0
+assert_jq "architect - none alone means none: empty lists" '.decisions == [] and .departures == []'
+run_parse --role architect --mode record "$REPORTS/architect-dash-none-mixed.md"
+assert_exit "architect - none mixed with bullets: exit 1" 1
+assert_stderr_line "architect - none mixed with bullets: message" "parse-report: ## Decisions must be bullets or none"
+run_parse --role architect --mode record "$REPORTS/architect-intent-holds-dot.md"
+assert_jq "architect intent Holds. reads as holds" '.intent == null'
 run_parse --role architect "$REPORTS/architect-recorded.md"
 assert_exit "architect without --mode: exit 2" 2
 run_parse --role architect --mode check "$REPORTS/architect-recorded.md"
