@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # edit.sh <n> [--title-file F] [--body-file F] [--labels-json J] [--acceptance-file F]
-#             [--blocked-by-json J] [--pr-url U] [--repo R]
+#             [--blocked-by-json J] [--pr-url U] [--repo R] [--epic ID]
 # Local-only, called by the web server. Every flag is optional; an omitted flag
 # (or an empty file argument, or --labels-json null) leaves that field unchanged.
 # A body with "## Acceptance" / "## Depends on" sections is split into the card
@@ -9,16 +9,17 @@
 # or an empty --acceptance-file. --pr-url sets
 # pr_url with source "person"; an empty U clears both.
 # --repo sets the card repo (board.repo or a board.repos entry); an empty R clears it.
+# --epic sets the card's epic (an existing epic id); an empty ID clears it. It never re-stamps.
 set -uo pipefail
 unset CDPATH
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/board-lib.sh"
 . "$FB_SCRIPTS/adapters/local/local-lib.sh"
 
-USAGE="usage: edit.sh <number> [--title-file F] [--body-file F] [--labels-json J] [--acceptance-file F] [--blocked-by-json J] [--pr-url U] [--repo R]"
+USAGE="usage: edit.sh <number> [--title-file F] [--body-file F] [--labels-json J] [--acceptance-file F] [--blocked-by-json J] [--pr-url U] [--repo R] [--epic ID]"
 [ $# -ge 1 ] || fb_die 2 "$USAGE"
 N="$1"; shift
 fb_valid_number "$N" || fb_die 2 "card number must be numeric, got: $N"
-TITLE_FILE=""; BODY_FILE=""; LABELS=null; ACC_FILE=""; BLOCKED=null; PR_SET=0; PR_URL=""; REPO_SET=0; REPO_VAL=""
+TITLE_FILE=""; BODY_FILE=""; LABELS=null; ACC_FILE=""; BLOCKED=null; PR_SET=0; PR_URL=""; REPO_SET=0; REPO_VAL=""; EPIC_SET=0; EPIC_VAL=""
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || fb_die 2 "$USAGE"
   case "$1" in
@@ -29,6 +30,7 @@ while [ $# -gt 0 ]; do
     --blocked-by-json) BLOCKED="$2" ;;
     --pr-url) PR_SET=1; PR_URL="$2" ;;
     --repo) REPO_SET=1; REPO_VAL="$2" ;;
+    --epic) EPIC_SET=1; EPIC_VAL="$2" ;;
     *) fb_die 2 "$USAGE" ;;
   esac
   shift 2
@@ -43,6 +45,8 @@ jq -e '. == null or type == "array"' >/dev/null 2>&1 <<<"$BLOCKED" \
 fb_load_config
 fl_require_store
 fl_check_repo "$REPO_VAL"
+. "$FB_SCRIPTS/adapters/local/epic-lib.sh"
+fl_check_epic "$EPIC_VAL"
 fb_lock "$N"
 CARD="$(fl_read_card "$N")" || exit $?
 TMP="$(mktemp)" || fb_die 1 "cannot create a temporary file"
@@ -97,7 +101,8 @@ fi
 jq --rawfile t "${TITLE_FILE:-/dev/null}" --rawfile b "$BODYTMP" \
   --arg title_file "$TITLE_FILE" --argjson set_body "$SET_BODY" \
   --argjson l "$LABELS" --argjson acc "$ACC" --argjson blk "$BLOCKED" \
-  --argjson pr_set "$PR_SET" --arg pr "$PR_URL" --argjson repo_set "$REPO_SET" --arg repo "$REPO_VAL" --arg now "$(fl_now)" --argjson prem "$PREM" '
+  --argjson pr_set "$PR_SET" --arg pr "$PR_URL" --argjson repo_set "$REPO_SET" --arg repo "$REPO_VAL" --arg now "$(fl_now)" --argjson prem "$PREM" \
+  --argjson epic_set "$EPIC_SET" --arg epic "$EPIC_VAL" '
   (if $prem != null then .premise = $prem else . end)
   | (if $title_file != "" then .title = ($t | sub("\n+$"; "")) else . end)
   | (if $set_body == 1 then .body = $b else . end)
@@ -106,6 +111,7 @@ jq --rawfile t "${TITLE_FILE:-/dev/null}" --rawfile b "$BODYTMP" \
   | (if $blk != null then .blocked_by = $blk else . end)
   | (if $pr_set == 1 then (if $pr == "" then .pr_url = null | .pr_url_source = null else .pr_url = $pr | .pr_url_source = "person" end) else . end)
   | (if $repo_set == 1 then (if $repo == "" then del(.repo) else .repo = $repo end) else . end)
+  | (if $epic_set == 1 then (if $epic == "" then del(.epic) else .epic = ($epic | tonumber) end) else . end)
   | .updated_at = $now' <<<"$CARD" > "$TMP" \
   || fb_die 1 "cannot update card #$N"
 fl_write_card "$N" "$TMP" || exit 1
