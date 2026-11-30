@@ -93,6 +93,19 @@ for bad in abc 0 -1 1.5 ""; do
 done
 eq "create, bad values: next unchanged" "$(next_of "$R")" "$N0"
 
+# an epic folder whose epic.json does not have the epic shape is no epic
+mkdir -p "$R/.fleet-board/epics/2"; printf '{"id":2}\n' > "$R/.fleet-board/epics/2/epic.json"
+N0="$(next_of "$R")"
+run "$R" board-create.sh "Malformed" "$WORK/body.md" --epic 2
+eq "create, malformed epic folder: exit 2" "$RC" "2"
+case "$ERR" in *"epic E2 does not exist"*) pass "create, malformed epic folder: message" ;; *) fail "create, malformed epic folder: message" "$ERR" ;; esac
+eq "create, malformed epic folder: next unchanged" "$(next_of "$R")" "$N0"
+run "$R" adapters/local/edit.sh 2 --epic 2
+eq "edit, malformed epic folder: exit 2" "$RC" "2"
+case "$ERR" in *"epic E2 does not exist"*) pass "edit, malformed epic folder: message" ;; *) fail "edit, malformed epic folder: message" "$ERR" ;; esac
+run "$R" board-create.sh "Leading zero" "$WORK/body.md" --epic 01
+case "$ERR" in *"epic must be a positive integer, got: 01"*) pass "create, leading zero: message" ;; *) fail "create, leading zero: message" "$ERR" ;; esac
+
 # --- edit --------------------------------------------------------------------
 run "$R" adapters/local/edit.sh 2 --epic 1
 eq "edit sets it: rc" "$RC" "0"
@@ -127,6 +140,14 @@ for v in '"x"' '0' '-3' '1.5' 'true' '[1]'; do
   eq "malformed stored value $v: list null" "$(jq -c '.[] | select(.number == 1) | has("epic") and .epic == null' <<<"$OUT")" "true"
   cp "$WORK/keep.json" "$R/.fleet-board/cards/1.json"
 done
+
+jq '.epic = 1.0' "$R/.fleet-board/cards/1.json" > "$WORK/c.json"; cp "$R/.fleet-board/cards/1.json" "$WORK/keep.json"
+printf '%s\n' "$(sed 's/"epic": *1/"epic": 1.0/' "$WORK/keep.json")" > "$R/.fleet-board/cards/1.json"
+run "$R" board-read.sh 1
+eq "stored 1.0: read 1" "$(printf '%s' "$OUT" | grep -o '"epic":[^,}]*')" '"epic":1'
+run "$R" board-list.sh backlog
+eq "stored 1.0: list 1" "$(printf '%s' "$OUT" | grep -o '"number":1,[^}]*' | grep -o '"epic":[^,}]*')" '"epic":1'
+cp "$WORK/keep.json" "$R/.fleet-board/cards/1.json"
 
 run "$R" board-list.sh backlog
 eq "list: rc" "$RC" "0"
@@ -171,6 +192,31 @@ jq '.cards[0].epic = "abc"' "$WORK/cards.json" > "$WORK/cardsx.json"
 run_in "$R" y import-plan.sh "$WORK/cardsx.json"
 eq "import-plan, bad value: exit 1" "$RC" "1"
 eq "import-plan, bad value: nothing created" "$(ls "$R/.fleet-board/cards" | grep -c '\.json$')" "0"
+
+jq '.cards[1].epic = 9' "$WORK/cards.json" > "$WORK/cardsB.json"
+run_in "$R" y import-plan.sh "$WORK/cardsB.json"
+eq "import-plan, unknown on a later card: exit 1" "$RC" "1"
+eq "import-plan, unknown on a later card: nothing created" "$(ls "$R/.fleet-board/cards" | grep -c '\.json$')" "0"
+jq '.cards[0].epic = false' "$WORK/cards.json" > "$WORK/cardsf.json"
+run_in "$R" y import-plan.sh "$WORK/cardsf.json"
+eq "import-plan, epic false: exit 1" "$RC" "1"
+eq "import-plan, epic false: nothing created" "$(ls "$R/.fleet-board/cards" | grep -c '\.json$')" "0"
+printf '{"cards":["junk"]}\n' > "$WORK/cardsj.json"
+run_in "$R" y import-plan.sh "$WORK/cardsj.json"
+case "$ERR" in *"Cannot check whether"*) fail "import-plan, non-object card: no raw jq error from the epic check" "$ERR" ;; *) pass "import-plan, non-object card: no raw jq error from the epic check" ;; esac
+
+R="$(mkrepo r4)"
+run "$R" epic.sh create --title-file "$WORK/title.txt"
+jq '.cards[0].epic = null' "$WORK/cards.json" > "$WORK/cardsn.json"
+run_in "$R" y import-plan.sh "$WORK/cardsn.json"
+eq "import-plan, epic null: rc" "$RC" "0"
+eq "import-plan, epic null: no epic key" "$(for f in "$R/.fleet-board/cards/"*.json; do jq -c 'select(.title == "In the epic") | has("epic")' "$f"; done)" "false"
+R="$(mkrepo r5)"
+run "$R" epic.sh create --title-file "$WORK/title.txt"
+sed 's/"epic":1,/"epic":1.0,/' "$WORK/cards.json" > "$WORK/cards10.json"
+run_in "$R" y import-plan.sh "$WORK/cards10.json"
+eq "import-plan, epic 1.0: rc" "$RC" "0"
+eq "import-plan, epic 1.0: stored 1" "$(for f in "$R/.fleet-board/cards/"*.json; do jq -r 'select(.title == "In the epic") | .epic' "$f"; done)" "1"
 
 printf '\npassed: %s\nfailed: %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
