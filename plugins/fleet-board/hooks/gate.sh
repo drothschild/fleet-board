@@ -120,9 +120,11 @@ glob_runs() {
       continue
     fi
     if [ $wrap = 1 ]; then
+      case "${w##*/}" in
+        bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs|eval) continue ;;
+      esac
       case "$w" in
         -*|[0-9]*|[a-z_]*=*) continue ;;
-        bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs|eval|*/bash|*/sh) continue ;;
         *[\*\?\[]*|*'{'*) pattern_match "$w"; [ "$PAT_EPIC" = 0 ] || { set +f; return 0; } ;;
       esac
       wrap=0
