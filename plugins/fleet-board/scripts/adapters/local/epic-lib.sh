@@ -24,6 +24,14 @@ fl_epic_exists() {
   fl_epic_shape_ok "$1" "$(fl_epic_dir "$1")/epic.json"
 }
 
+# fl_check_epic <id|"">: exit 2 unless the value is empty or a positive integer naming an epic
+# that exists (fl_epic_exists).
+fl_check_epic() {
+  [ -n "$1" ] || return 0
+  case "$1" in *[!0-9]*|0*) fb_die 2 "epic must be a positive integer, got: $1" ;; esac
+  fl_epic_exists "$1" || fb_die 2 "epic E$1 does not exist"
+}
+
 # fl_next_epic_id: allocates and prints the next epic id under <epics dir>/.next.lock.
 # The first call makes epics/ and epics/next.
 fl_next_epic_id() {

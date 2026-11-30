@@ -9,6 +9,9 @@
 #   consumes [..], produces [..]   interface names; a card that consumes a name
 #                                   another card produces depends on that card
 #   depends_on [..]                optional: other card keys, or "owner/repo#N"
+#   epic                           optional: the id of an existing epic; the card is created in it.
+#                                   A value that is not a positive integer, or an epic that does
+#                                   not exist, stops the run before anything is created.
 #
 # Prints a table (Title, Repo, Depends on, Labels). With --dry-run it stops
 # there. Otherwise it asks "Create N cards? [y/N]" on stdin and creates
@@ -73,6 +76,20 @@ done
 [ -f "$CARDS" ] || fb_die 2 "file not found: $CARDS"
 case "$STATUS" in backlog|ready) ;; *) fb_die 2 "--status must be backlog or ready" ;; esac
 jq -e '.cards | type == "array" and length > 0' "$CARDS" >/dev/null 2>&1 || fb_die 2 "$CARDS has no cards"
+
+# A card's epic must be an existing epic; checked before the table, so a dry run catches it too.
+BADEPIC="$(jq -r '[.cards[] | select(has("epic")) | select((.epic | type) != "number" or .epic != (.epic | floor) or .epic < 1)
+  | "\(.title // .key): \(.epic | tojson)"] | first // empty' "$CARDS")"
+[ -z "$BADEPIC" ] || fb_die 1 "epic must be a positive integer, got: $BADEPIC; nothing was created"
+EPICS="$(jq -r '[.cards[] | .epic // empty] | unique[]' "$CARDS")"
+if [ -n "$EPICS" ]; then
+  fb_load_config
+  . "$FLEET_SCRIPTS_DIR/adapters/local/local-lib.sh"
+  . "$FLEET_SCRIPTS_DIR/adapters/local/epic-lib.sh"
+  for e in $EPICS; do
+    fl_epic_exists "$e" || fb_die 1 "epic E$e does not exist; nothing was created"
+  done
+fi
 
 # Resolve dependencies and order: {cards: [... + deps: [keys or refs]]} in creation order.
 PLAN="$(jq -c '
@@ -249,6 +266,7 @@ while IFS= read -r card <&3; do
   title="$(jq -r .title <<<"$card")"
   cargs=(--state "$STATUS" --acceptance-file "$ACC")
   while IFS= read -r l; do [ -n "$l" ] && cargs+=(--label "$l"); done < <(jq -r '(.labels // [])[]' <<<"$card")
+  e="$(jq -r '.epic // empty' <<<"$card")"; [ -z "$e" ] || cargs+=(--epic "$e")
   while IFS= read -r d; do [ -n "$d" ] && cargs+=(--blocked-by "$d"); done < <(jq -r --argjson refs "$REFS" --arg repo "$FLEET_REPO" '
     .deps[] | ($refs[.] // .)
     | if test("^#[0-9]+$") then .[1:]

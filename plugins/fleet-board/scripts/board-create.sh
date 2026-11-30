@@ -41,13 +41,18 @@ while [ $# -gt 0 ]; do
     [ -f "$1" ] || fb_die 2 "file not found: $1"
     LABELS+=("--followup-file" "$1")
     shift
+  elif [ "$1" = "--epic" ]; then
+    shift
+    [ $# -gt 0 ] || fb_die 2 "usage: board-create.sh <title> <body-file> [--epic ID]"
+    LABELS+=("--epic" "$1")
+    shift
   elif [ "$1" = "--repo" ]; then
     shift
     [ $# -gt 0 ] && [ -n "$1" ] || fb_die 2 "usage: board-create.sh <title> <body-file> [--repo OWNER/NAME]"
     LABELS+=("--repo" "$1")
     shift
   else
-    fb_die 2 "usage: board-create.sh <title> <body-file> [--label L]... [--state S] [--acceptance-file F] [--blocked-by N]... [--repo R] [--followup-file F]"
+    fb_die 2 "usage: board-create.sh <title> <body-file> [--label L]... [--state S] [--acceptance-file F] [--blocked-by N]... [--repo R] [--epic ID] [--followup-file F]"
   fi
 done
 
