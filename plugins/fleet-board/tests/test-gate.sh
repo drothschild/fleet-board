@@ -468,6 +468,40 @@ for c in "epic.sh record 1 7 f.json" "bash scripts/epic.sh set-intent 1 f" "epic
   assert_silent_allow "G5 is inert with no .fleet-board.yml: $c"
 done
 
+
+# G5 review round 1
+setup_case human
+card_routes > "$ROUTES"
+for c in "bash -n +n scripts/epic.sh set-intent 1 f" \
+         "bash -n +o noexec scripts/epic.sh set-intent 1 f" \
+         "bash -n -i scripts/epic.sh set-intent 1 f" \
+         "cat scripts/epic.sh | (bash -s set-intent 1 f)" \
+         "(cat scripts/epic.sh) | bash -s set-intent 1 f" \
+         "{ cat scripts/epic.sh; } | bash -s set-intent 1 f" \
+         "if true; then cat scripts/epic.sh; fi | bash -s set-intent 1 f" \
+         'bash -c "$(cat scripts/epic.sh)" x set-intent 1 f' \
+         'bash -s set-intent 1 f <<< "$(cat scripts/epic.sh)"' \
+         "scripts/[!dinl]???.sh set-intent 1 f" \
+         "bash scripts/????.sh set-intent 1 f" \
+         "git grep -nObash -e x -- scripts/epic.sh" \
+         "sed 's|x|y|e' scripts/epic.sh" \
+         "sed 's/x/y/ge' scripts/epic.sh" \
+         "sed '\\%x%e' scripts/epic.sh" \
+         "echo set-intent | xargs -I read scripts/epic.sh read 1 f"; do
+  run_hook bash.json "$c"
+  assert_blocked "G5 round 1 blocks: $c" "$G5MSG"
+done
+for c in "X=1 cat scripts/epic.sh" \
+         "echo *.sh" \
+         "for f in *.sh; do :; done" \
+         'echo "$(cat scripts/epic.sh)"' \
+         "cat scripts/epic.sh | grep -n x | head -2" \
+         "sed 's/name/x/' scripts/epic.sh" \
+         "sed -n 's/^#//p' scripts/epic.sh"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 round 1 allows: $c"
+done
+
 # ---------------------------------------------------------------------------
 # AC4.1 + AC4.3 shell-syntax-cannot-bypass
 setup_case human

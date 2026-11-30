@@ -457,6 +457,51 @@ if [ "$(id -u)" != 0 ]; then
   eq "pending, epics unreadable: nothing on stdout" "$OUT" ""
 fi
 
+
+# --- review round 1 ----------------------------------------------------------
+R="$(mkrepo r1rev)"
+printf 'design one\n' > "$WORK/d1.md"; printf 'design two\n' > "$WORK/d2.md"; : > "$WORK/empty.md"
+run "$R" create --title-file "$(title)" --design-file "$WORK/d1.md"
+for n in 7 8 9 10; do card "$R" "$n" done 1 '[]' "\"https://github.com/o/r/pull/$n\""; done
+E1="$R/.fleet-board/epics/1"
+run "$R" record 1 7 "$(first)" --design-file "$WORK/empty.md"
+eq "refused record (empty design): no revisions dir" "$([ -e "$E1/revisions" ] && echo yes || echo no)" "no"
+run "$R" record 1 7 "$(first)" --design-file "$WORK/d2.md" --expect-rev 5
+eq "refused record (stale rev): no revisions dir" "$([ -e "$E1/revisions" ] && echo yes || echo no)" "no"
+run "$R" record 1 7 "$(first)" --expect-rev 01
+eq "record, --expect-rev 01 matches rev 1: rc" "$RC" "0"
+for bad in '{"pr": 1, "merge_commit": null, "built": "b", "decisions": [], "departures": [], "intent": 5}' \
+           '{"pr": 0, "merge_commit": null, "built": "b", "decisions": [], "departures": [], "intent": null}' \
+           '{"pr": 1.5, "merge_commit": null, "built": "b", "decisions": [], "departures": [], "intent": null}'; do
+  run "$R" record 1 8 "$(rec_file bad.json "$bad")"
+  eq "record, bad file $bad: rc 2" "$RC" "2"
+done
+# a log without a trailing newline still gets one line per record
+printf '%s' "$(tail -n 1 "$E1/log.jsonl")" > "$E1/log.tmp" && mv "$E1/log.tmp" "$E1/log.jsonl"
+run "$R" record 1 8 "$(first)"
+eq "record after a log without a final newline: two valid lines" "$(jq -c .card "$E1/log.jsonl" 2>/dev/null | tr '\n' ' ')" "7 8 "
+# a failures.json count that is not a number restarts at 1
+printf '{"9": "x"}\n' > "$E1/failures.json"
+run "$R" fail 1 9
+eq "fail, a non-number count: 1" "$OUT" "1"
+# a card whose epic is the string "1" is not a child
+jq '.epic = "1"' "$R/.fleet-board/cards/10.json" > "$WORK/c10" && mv "$WORK/c10" "$R/.fleet-board/cards/10.json"
+run "$R" record 1 10 "$(first)"
+eq "record, epic held as a string: rc 1" "$RC" "1"
+# an epic written 1.0 is epic 1
+card "$R" 11 done 1 '[]' '"https://github.com/o/r/pull/11"'
+jq '.epic = 1.0' "$R/.fleet-board/cards/11.json" > "$WORK/c11" && mv "$WORK/c11" "$R/.fleet-board/cards/11.json"
+printf '{"epic": 1.0}' > /dev/null
+run "$R" pending
+eq "pending, epic 1.0 is E1 with no warning" "$ERR" ""
+eq "pending, numeric order (9 before 11)" "$(jq -c 'map(.card)' <<<"$OUT")" "[9,11]"
+# one malformed card file does not stop pending
+printf 'garbage' > "$R/.fleet-board/cards/99.json"
+run "$R" pending
+eq "pending, a malformed card: rc 0" "$RC" "0"
+eq "pending, a malformed card: others listed" "$(jq -c 'map(.card)' <<<"$OUT")" "[9,11]"
+eq "pending, a malformed card: warning" "$(printf '%s\n' "$ERR" | grep -c '99.json')" "1"
+
 # --- usage -------------------------------------------------------------------
 run "$R"
 eq "usage: no verb" "$RC" "2"
