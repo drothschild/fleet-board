@@ -42,8 +42,8 @@ no file here. The gate's residual bypasses and false positives are listed in the
   `{id, title, state: open|closed, repo, intent, design_rev, conversation, attention: [{reason, card, at}],
   created_at, updated_at, exported}`, with `design.md` and `log.jsonl` beside it, and `<board.dir>/epics/next`
   the next id. The first `epic.sh create` makes `epics/`; a store without it has no epics and needs no migration.
-  `epic.sh create|read|list|set-intent|set-state|clear-attention` (exit 0 done, 1 failure, 2 usage, 3 `epic E<id>
-  does not exist`) is the only writer; writes go through `fl_write_epic` (`adapters/local/epic-lib.sh`, refuses
+  `epic.sh create|read|list|set-intent|set-state|clear-attention|record|approve-design|fail|pending` (exit 0 done, 1 failure, 2 usage, 3 `epic E<id>
+  does not exist`, 4 a stale `--expect-rev`) is the only writer; writes go through `fl_write_epic` (`adapters/local/epic-lib.sh`, refuses
   anything but one object with that id, state open or closed, string title and intent, integer design_rev and an
   attention array: `fl_epic_shape_ok`) under `fl_epic_lock`, and a file without that shape is read as absent.
   `design.md` and `log.jsonl` reach jq as files, never as arguments. The stored `state` is only `open` or `closed`; `complete` is derived on `read`/`list` (`effective_state`:
@@ -51,6 +51,20 @@ no file here. The gate's residual bypasses and false positives are listed in the
   `card` is its number) and never stored. A child is a card whose `epic` is the id; its `progress` is `waiting`
   (backlog, or ready with a `blocked_by` card not done), `ready`, `in_flight` (in_progress, in_review, a stage
   state, merging, human_qa), `blocked`, `done` or `dropped` (wont_do).
+  `record <id> <card> <json-file> [--design-file <f>] [--expect-rev <n>]` appends one `log.jsonl` line for a merged child
+  from exactly one of `{pr, merge_commit, built, decisions, departures, intent}` (line `{card, pr, merge_commit, at, built,
+  decisions, departures, design_rev}`; a string `intent` adds attention `contradicts the intent: <text>`), `{unrecorded:
+  true, pr}` (attention `not recorded: the record session failed 3 times`) or `{skipped: <reason>, pr}` (no attention);
+  any other content is exit 2. A non-empty `--design-file` (only with the first shape) copies `design.md` to
+  `revisions/<rev>.md` (none at rev 0), writes the new design and raises `design_rev`; the line carries the new number.
+  Refusals, exit 1 with nothing written: the card's `epic` is not the id, the card already has a line (`card C<n> is
+  already recorded in E<id>`), a missing or empty design file; exit 4 `E<id> is at design revision <a>, not <b>`. All
+  checks run under the epic's lock before the first write; design, `epic.json` and the log are moved into place together
+  (`commit_epic` puts back what it moved on a failure). `approve-design <id> <file>` is the revision step alone. `fail
+  <id> <card>` raises the card's count in `failures.json` and prints it; `record` removes it. `pending` prints `[{epic,
+  card, pr_url, failures}]` for each done card with an existing epic, a `pr_url` and no log line, by number; a card whose
+  epic cannot be read is left out with `fleet-board: warning: card C<n> names epic E<id>, which cannot be read`; `[]`
+  without `epics/`, exit 1 when `epics/` cannot be read.
   Canonical states (`FB_STATES` in `board-lib.sh`, set by `fb_load_config`, not a
   constant): backlog ready in_progress in_review human_qa blocked done wont_do
   (stages are not states); board names come from `board.states.*` or the default.
@@ -379,7 +393,13 @@ no file here. The gate's residual bypasses and false positives are listed in the
   refuses the same with `PR #<pr> targets <base>, not <default>; not merged`; an unreadable
   base is a refusal in both). G3: moving to ready needs a non-empty
   `acceptance` field on the card. G4: `premise-settle.sh approve`, `confirm` and `reject` are blocked
-  (`propose` is allowed). Fails closed on anything it cannot resolve. It is a text check:
+  (`propose` is allowed). G5: `epic.sh` with a verb other than `read`, `list`, `pending` or `report` is blocked
+  (`only a person or the supervisor changes an epic; use the board page or a terminal`); every word whose basename is
+  `epic.sh` is a candidate, and one is allowed without a verb only as an argument of a reader (`seg_reader`: cat, sed
+  without `-f` or `e`, grep, rg without `--pre`, git diff/log/show/blame/status/grep/ls-files with no `-c` or `-O`,
+  head, tail, wc, diff, ls, bash -n alone); with a reader printing it, a call with a pipe or substitution must hold only
+  readers and inert commands (echo, printf, true, :); a `*.sh`-style pattern counts where a command runs it; `< epic.sh` is blocked.
+  Fails closed on anything it cannot resolve. It is a text check:
   documented residual bypasses (scripts run from files, other HTTP clients, push-merges,
   obfuscation) and false positives are listed in the plan's `rehearsal-notes.md`
   (Phase 4). Policy: add a residual to that list, do not claim the hook covers it.
