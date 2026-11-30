@@ -397,7 +397,9 @@ no file here. The gate's residual bypasses and false positives are listed in the
   (`only a person or the supervisor changes an epic; use the board page or a terminal`); every word whose basename is
   `epic.sh` is a candidate, and one is allowed without a verb only as an argument of a reader (`seg_reader`: cat, sed
   without `-f` or `e`, grep, rg without `--pre`, git diff/log/show/blame/status/grep/ls-files with no `-c` or `-O`,
-  head, tail, wc, diff, ls, bash -n) whose piped output reaches only readers; `< epic.sh` is blocked. Fails closed on anything it cannot resolve. It is a text check:
+  head, tail, wc, diff, ls, bash -n alone); with a reader printing it, a call with a pipe or substitution must hold only
+  readers and inert commands (echo, printf, true, :); a `*.sh`-style pattern counts where a command runs it; `< epic.sh` is blocked.
+  Fails closed on anything it cannot resolve. It is a text check:
   documented residual bypasses (scripts run from files, other HTTP clients, push-merges,
   obfuscation) and false positives are listed in the plan's `rehearsal-notes.md`
   (Phase 4). Policy: add a residual to that list, do not claim the hook covers it.

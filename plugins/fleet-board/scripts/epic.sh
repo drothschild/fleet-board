@@ -98,7 +98,9 @@ case "$VERB" in
       [ $# -ge 2 ] || fb_die 2 "$USAGE"
       case "$1" in
         --design-file) DESIGN_F="$2"; HAS_DESIGN=1 ;;
-        --expect-rev) EXPECT="$2"; fb_valid_number "$EXPECT" || fb_die 2 "--expect-rev must be a non-negative integer, got: $EXPECT" ;;
+        --expect-rev)
+          fb_valid_number "$2" || fb_die 2 "--expect-rev must be a non-negative integer, got: $2"
+          EXPECT=$((10#$2)) ;;
         *) fb_die 2 "$USAGE" ;;
       esac
       shift 2
@@ -202,28 +204,33 @@ write_failures() {
   rm -f "$t"; return 1
 }
 
-# commit_epic <dir> <epic-tmp> <design-tmp|""> <log-tmp|"">: moves the prepared files into
-# place, design first, then epic.json, then the log; a failed step puts back what was moved.
+# commit_epic <dir> <epic-tmp> <design-tmp|""> <log-tmp|""> [<revision-tmp> <revision-file>]:
+# moves the prepared files into place: the old design's revision copy, the design, epic.json,
+# then the log; a failed step puts back what was moved.
 commit_epic() {
-  local dir="$1" etmp="$2" dtmp="$3" ltmp="$4" dbak="" ebak
-  ebak="$(mktemp "$dir/.bak.XXXXXX")" || return 1
-  cat "$dir/epic.json" > "$ebak" || { rm -f "$ebak"; return 1; }
+  local dir="$1" etmp="$2" dtmp="$3" ltmp="$4" rtmp="${5:-}" rfile="${6:-}" dbak="" ebak
+  if [ -n "$rtmp" ]; then
+    mkdir -p "$(dirname "$rfile")" && mv -f "$rtmp" "$rfile" || return 1
+  fi
+  undo_rev() { [ -z "$rtmp" ] || rm -f "$rfile"; }
+  ebak="$(mktemp "$dir/.bak.XXXXXX")" || { undo_rev; return 1; }
+  cat "$dir/epic.json" > "$ebak" || { rm -f "$ebak"; undo_rev; return 1; }
   if [ -n "$dtmp" ] && [ -f "$dir/design.md" ]; then
-    dbak="$(mktemp "$dir/.bak.XXXXXX")" || { rm -f "$ebak"; return 1; }
-    cat "$dir/design.md" > "$dbak" || { rm -f "$ebak" "$dbak"; return 1; }
+    dbak="$(mktemp "$dir/.bak.XXXXXX")" || { rm -f "$ebak"; undo_rev; return 1; }
+    cat "$dir/design.md" > "$dbak" || { rm -f "$ebak" "$dbak"; undo_rev; return 1; }
   fi
   undo_design() {
     if [ -n "$dbak" ]; then mv -f "$dbak" "$dir/design.md"; else rm -f "$dir/design.md"; fi
   }
-  if [ -n "$dtmp" ] && ! mv -f "$dtmp" "$dir/design.md"; then rm -f "$ebak" ${dbak:+"$dbak"}; return 1; fi
+  if [ -n "$dtmp" ] && ! mv -f "$dtmp" "$dir/design.md"; then rm -f "$ebak" ${dbak:+"$dbak"}; undo_rev; return 1; fi
   if ! mv -f "$etmp" "$dir/epic.json"; then
     [ -z "$dtmp" ] || undo_design
-    rm -f "$ebak" ${dbak:+"$dbak"}; return 1
+    rm -f "$ebak" ${dbak:+"$dbak"}; undo_rev; return 1
   fi
   if [ -n "$ltmp" ] && ! mv -f "$ltmp" "$dir/log.jsonl"; then
     mv -f "$ebak" "$dir/epic.json"
     [ -z "$dtmp" ] || undo_design
-    rm -f ${dbak:+"$dbak"}; return 1
+    rm -f ${dbak:+"$dbak"}; undo_rev; return 1
   fi
   rm -f "$ebak" ${dbak:+"$dbak"}
   return 0
@@ -299,15 +306,15 @@ case "$VERB" in
     fi
     require_epic "$ID"
     DIR="$(fl_epic_dir "$ID")"
-    TMP=""; DTMP=""; LTMP=""
-    trap 'rm -f ${TMP:+"$TMP"} ${DTMP:+"$DTMP"} ${LTMP:+"$LTMP"}; [ -z "${FB_EPIC_LOCK:-}" ] || fb_lock_release "$FB_EPIC_LOCK"' EXIT
+    TMP=""; DTMP=""; LTMP=""; RTMP=""
+    trap 'rm -f ${TMP:+"$TMP"} ${DTMP:+"$DTMP"} ${LTMP:+"$LTMP"} ${RTMP:+"$RTMP"}; [ -z "${FB_EPIC_LOCK:-}" ] || fb_lock_release "$FB_EPIC_LOCK"' EXIT
     fl_epic_lock "$ID"
     require_epic "$ID"
     EJ="$DIR/epic.json"
     REV="$(jq '.design_rev' "$EJ")" || fb_die 1 "cannot read epic E$ID"
     if [ "$VERB" = record ]; then
       CF="$(fl_card_file "$CARD")"
-      CE="$(jq -r '.epic // "" | tostring' "$CF" 2>/dev/null)" || CE=""
+      CE="$(jq -r 'if (.epic | type) == "number" and .epic == (.epic | floor) then .epic | floor | tostring else "" end' "$CF" 2>/dev/null)" || CE=""
       [ "$CE" = "$ID" ] || fb_die 1 "card C$CARD is not a child of E$ID"
       if [ -f "$DIR/log.jsonl" ]; then
         SEEN="$(jq -R --argjson c "$CARD" 'fromjson? | select(type == "object" and .card == $c) | 1' "$DIR/log.jsonl" 2>/dev/null)" \
@@ -348,11 +355,11 @@ case "$VERB" in
         else {card: $c, pr, at: $now, skipped} end' "$JSON_F" >> "$LTMP" || fb_die 1 "cannot write the log of E$ID"
     fi
     if [ "$HAS_DESIGN" = 1 ] && [ "$REV" -gt 0 ] && [ -f "$DIR/design.md" ]; then
-      mkdir -p "$DIR/revisions" && cat "$DIR/design.md" > "$DIR/revisions/$REV.md" \
-        || fb_die 1 "cannot keep design revision $REV of E$ID"
+      RTMP="$(mktemp "$DIR/.tmp.XXXXXX")" || fb_die 1 "cannot write a temporary file in $DIR"
+      cat "$DIR/design.md" > "$RTMP" || fb_die 1 "cannot keep design revision $REV of E$ID"
     fi
-    commit_epic "$DIR" "$TMP" "$DTMP" "$LTMP" || fb_die 1 "cannot write epic E$ID; nothing was changed"
-    TMP=""; DTMP=""; LTMP=""
+    commit_epic "$DIR" "$TMP" "$DTMP" "$LTMP" "$RTMP" "$DIR/revisions/$REV.md" || fb_die 1 "cannot write epic E$ID; nothing was changed"
+    TMP=""; DTMP=""; LTMP=""; RTMP=""
     if [ "$VERB" = record ]; then
       F="$(failures_of "$DIR")"
       if [ "$(jq --arg c "$CARD" 'has($c)' <<<"$F")" = true ]; then
@@ -394,15 +401,24 @@ case "$VERB" in
     EMAP="$(printf '%s' "$EPICS" | jq -s -c 'map({key: (.id | tostring), value: .}) | from_entries')" || fb_die 1 "cannot read $ED"
     set -- "$(fl_cards_dir)"/*.json
     [ -e "$1" ] || set -- /dev/null
+    # a card file that is not JSON is left out with a warning, not a failure for every epic
+    if ! jq -s -e 'true' "$@" >/dev/null 2>&1; then
+      GOOD=()
+      for f in "$@"; do
+        if jq -e 'true' "$f" >/dev/null 2>&1; then GOOD+=("$f")
+        else printf 'fleet-board: warning: %s is not JSON; left out\n' "$f" >&2; fi
+      done
+      if [ ${#GOOD[@]} -gt 0 ]; then set -- "${GOOD[@]}"; else set -- /dev/null; fi
+    fi
     RES="$(jq -s -c --argjson e "$EMAP" '
       [.[] | select(type == "object" and .state == "done"
                     and (.epic | type) == "number" and .epic > 0 and .epic == (.epic | floor)
                     and (.pr_url | type) == "string" and (.pr_url | length) > 0)]
       | sort_by(.number)
-      | {rows: [.[] | ($e[.epic | tostring]) as $x | .number as $n | select($x != null and (any($x.logged[]; . == $n) | not))
-                | {epic, card: .number, pr_url,
+      | {rows: [.[] | ($e[.epic | floor | tostring]) as $x | .number as $n | select($x != null and (any($x.logged[]; . == $n) | not))
+                | {epic: (.epic | floor), card: .number, pr_url,
                    failures: (($x.failures[.number | tostring] // 0) | if type == "number" then . else 0 end)}],
-         warn: [.[] | select($e[.epic | tostring] == null) | "card C\(.number) names epic E\(.epic), which cannot be read"]}
+         warn: [.[] | select($e[.epic | floor | tostring] == null) | "card C\(.number) names epic E\(.epic | floor), which cannot be read"]}
       ' "$@")" || fb_die 1 "cannot read the cards in $(fl_cards_dir)"
     jq -r '.warn[] | "fleet-board: warning: " + .' <<<"$RES" >&2
     jq -c '.rows' <<<"$RES"
