@@ -553,6 +553,26 @@ for c in "find . -name '*.sh'" "sudo rm -rf build/*" "bash -c 'rm build/*'"; do
   assert_silent_allow "G5 round 3 allows: $c"
 done
 
+
+# G5 review round 4
+setup_case human
+card_routes > "$ROUTES"
+for c in "echo set-intent 1 f | xargs scripts/[!dinl]???.sh" \
+         "echo create --title-file f | xargs scripts/*.sh" \
+         "set -- set-intent 1 f; . scripts/[!dinl]???.sh" \
+         "set -- set-intent 1 f; source scripts/[!dinl]???.sh" \
+         "timeout 60 bash scripts/[!dinl]???.sh set-intent 1 f" \
+         "nohup timeout 60 scripts/[!dinl]???.sh set-intent 1 f" \
+         "find . -maxdepth 0 -exec bash scripts/[!dinl]???.sh set-intent 1 f ';'" \
+         "git bisect run bash scripts/[!dinl]???.sh set-intent 1 f"; do
+  run_hook bash.json "$c"
+  assert_exit "G5 round 4 blocks: $c: exit 2" 2
+done
+for c in "find . -name '*.sh' -exec grep -l x {} +" "npm run build -- src/*.ts"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 round 4 allows: $c"
+done
+
 # ---------------------------------------------------------------------------
 # AC4.1 + AC4.3 shell-syntax-cannot-bypass
 setup_case human
