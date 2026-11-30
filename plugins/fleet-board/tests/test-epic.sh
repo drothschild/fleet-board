@@ -447,7 +447,8 @@ eq "pending, missing epic: warning" "$ERR" "fleet-board: warning: card C8 names 
 printf 'not json' > "$R/.fleet-board/epics/1/epic.json"
 run "$R" pending
 eq "pending, malformed epic: not listed" "$OUT" "[]"
-eq "pending, malformed epic: warnings" "$(printf '%s\n' "$ERR" | grep -c 'which cannot be read')" "2"
+eq "pending, malformed epic: a warning per card of E1 and E9" "$(printf '%s\n' "$ERR" | grep -o 'card C[0-9]* names epic E[0-9]*' | tr '\n' ' ')" \
+  "card C3 names epic E1 card C7 names epic E1 card C8 names epic E9 "
 if [ "$(id -u)" != 0 ]; then
   chmod 000 "$R/.fleet-board/epics"
   run "$R" pending

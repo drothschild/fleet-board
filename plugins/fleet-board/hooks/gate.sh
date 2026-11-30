@@ -14,6 +14,10 @@
 #       a Scope section that names at least one path
 #   G4  no Bash command runs premise-settle.sh approve, confirm or reject: only a
 #       person decides a premise proposal (propose is the supervisor's, allowed)
+#   G5  no Bash command runs epic.sh with a verb other than read, list, pending or
+#       report: only a person or the supervisor changes an epic. A reader (cat,
+#       sed without e, grep, rg, git diff/log/..., head, tail, wc, diff, ls,
+#       bash -n) may name the script.
 #
 # A block is exit 2 with one line on stderr. Within the shapes it recognizes,
 # the hook never lets a real call through: when a gated command is present and
@@ -40,11 +44,13 @@ block() { local m="$1"; m="${m//\$SUB/\$(...)}"; printf 'fleet-board gate: %s\n'
 # pattern_match PATTERN: sets PAT_GH to 1 when PATTERN (a word with a glob or
 # a brace expansion) may expand to gh, and PAT_MOVE to 1 when it may expand
 # to board-move or board-move.sh, or to 2 when only to move.sh (an adapter's).
+# PAT_EPIC is 1 when it may expand to epic.sh and is not a pattern for any
+# script (*.sh), or names epic in its braces ({epic,x}.sh).
 # A brace group is taken as matching anything (* in its place); matching
 # ignores case, as for literal command words.
 pattern_match() {
-  local p="$1"
-  PAT_GH=0; PAT_MOVE=0
+  local p="$1" raw="$1"
+  PAT_GH=0; PAT_MOVE=0; PAT_EPIC=0
   case "$p" in *'{'*'}'*) p="${p%%\{*}*${p##*\}}" ;; esac
   p="${p##*/}"
   [ -n "$p" ] || return 0
@@ -53,6 +59,12 @@ pattern_match() {
   case move.sh in $p) PAT_MOVE=2 ;; esac
   case board-move in $p) PAT_MOVE=1 ;; esac
   case board-move.sh in $p) PAT_MOVE=1 ;; esac
+  case epic.sh in
+    $p) case "$raw" in
+          *[Ee][Pp][Ii][Cc]*) PAT_EPIC=1 ;;
+          *) case zzzz.sh in $p) ;; *) PAT_EPIC=1 ;; esac ;;
+        esac ;;
+  esac
   shopt -u nocasematch
 }
 
@@ -76,6 +88,7 @@ glob_hits() {
       *[\*\?\[]*|*'{'*[,.]*'}'*)
         [ $hit = 1 ] && continue
         pattern_match "$w"
+        [ "$PAT_EPIC" = 0 ] || { set +f; return 0; }
         [ "$PAT_MOVE" = 0 ] || hit=1 ;;
     esac
   done
@@ -102,7 +115,7 @@ OUT="$(jq -r '
   | (if .tool_name == "Bash" then (.tool_input.command // "" | tostring) else "" end) as $c
   | ($c | split("\\\n") | join("") | split($q) | join("") | split("\"") | join("")
         | split("\\") | join("") | ascii_downcase) as $f
-  | if ($f | contains("board-move") or contains("gh") or contains("merge") or contains("move.sh") or contains("premise-settle"))
+  | if ($f | contains("board-move") or contains("gh") or contains("merge") or contains("move.sh") or contains("premise-settle") or contains("epic.sh"))
        or ($c | contains("$" + $q))
     then "K" + $c
     elif ($f | contains("?") or contains("*") or contains("[")
@@ -154,6 +167,7 @@ CUR_DYN=""
 SDIRS=()
 SDYN=()
 SCMP=()    # open compound commands per scope (see track_cd)
+RPIPE=()   # per scope: the last segment piped epic.sh's text on (G5)
 BR=0       # { words in the current segment
 CDSEEN=0   # the command changes directory somewhere (cd, pushd, popd, ...)
 DEFER=0    # the command defines a function or a trap: its body runs later
@@ -309,6 +323,97 @@ parse_settle() {
   add_shape "settle${US}${verb}"
 }
 
+# G5. seg_reader: sets SEG_READER to 1 when the current segment's command word is
+# a reader that never executes its arguments (cat, grep, head, tail, wc, diff, ls;
+# rg without --pre; sed without a script that runs a command (GNU sed's e command
+# or s///e flag) and without -f; git with no -c and only -C, --no-pager, -P or
+# --no-optional-locks before diff, log, show, blame, status, grep or ls-files, and
+# no -O/--open-files-in-pager; bash -n), and SEG_CW to its index. Computed once per
+# segment (SEG_DONE).
+SED_ECMD='(^|[;{}[:space:]0-9$/,~!])[[:space:]]*e([[:space:];}]|$)'
+SED_EFLAG='/[0-9gpIiMm]*e[0-9gpIiMm]*([;}[:space:]]|$)'
+seg_reader() {
+  local k=0 w b j sub
+  [ "$SEG_DONE" = 1 ] && return 0
+  SEG_DONE=1; SEG_READER=0; SEG_CW=0
+  while [ $k -lt $NTOK ]; do
+    case "${TOK[k]}" in
+      if|then|do|else|elif|'!'|'{'|while|until) ;;
+      time) while [ $((k + 1)) -lt $NTOK ]; do
+              case "${TOK[k+1]}" in -p|--) k=$((k + 1)) ;; *) break ;; esac
+            done ;;
+      [A-Za-z_]*=*) ;;
+      *) break ;;
+    esac
+    k=$((k + 1))
+  done
+  SEG_CW=$k
+  w="${TOK[k]:-}"; b="${w##*/}"
+  case "$b" in
+    cat|grep|head|tail|wc|diff|ls) SEG_READER=1 ;;
+    rg)
+      SEG_READER=1
+      j=$((k + 1))
+      while [ $j -lt $NTOK ]; do
+        case "${TOK[j]}" in --pre|--pre=*|--pre-glob*) SEG_READER=0 ;; esac
+        j=$((j + 1))
+      done ;;
+    sed)
+      SEG_READER=1
+      j=$((k + 1))
+      while [ $j -lt $NTOK ]; do
+        w="${TOK[j]}"
+        case "$w" in
+          --expression=*) w="${w#--expression=}" ;;
+          --file|--file=*) SEG_READER=0; break ;;
+          --*) j=$((j + 1)); continue ;;
+          -*f*) SEG_READER=0; break ;;
+          -*) j=$((j + 1)); continue ;;
+        esac
+        if [[ "$w" =~ $SED_ECMD ]] || [[ "$w" =~ $SED_EFLAG ]]; then SEG_READER=0; break; fi
+        j=$((j + 1))
+      done ;;
+    git)
+      j=$((k + 1)); sub=""
+      while [ $j -lt $NTOK ]; do
+        case "${TOK[j]}" in
+          -C) j=$((j + 2)) ;;
+          --no-pager|-P|--no-optional-locks) j=$((j + 1)) ;;
+          -*) break ;;
+          *) sub="${TOK[j]}"; break ;;
+        esac
+      done
+      case "$sub" in
+        diff|log|show|blame|status|grep|ls-files)
+          SEG_READER=1
+          j=$((j + 1))
+          while [ $j -lt $NTOK ]; do
+            case "${TOK[j]}" in -O*|--open-files-in-pager*) SEG_READER=0 ;; esac
+            j=$((j + 1))
+          done ;;
+      esac ;;
+    bash) [ "${TOK[k+1]:-}" = -n ] && SEG_READER=1 ;;
+  esac
+  return 0
+}
+
+# parse_epic I: epic.sh VERB ... (G5): read, list, pending and report are allowed, as is
+# the script named as an argument of a reader (seg_reader). Any other verb, a verb the
+# hook cannot read, words that xargs appends, and the script in an assignment
+# (X=.../epic.sh git log) make an epic shape, which blocks.
+parse_epic() {
+  local i=$1 verb="${TOK[$1+1]:-}"
+  case "${TOK[i]}" in
+    [A-Za-z_]*=*) add_shape "epic${US}"; return 0 ;;
+  esac
+  if [ "$OPEN" != 1 ]; then
+    case "$verb" in read|list|pending|report) return 0 ;; esac
+    seg_reader
+    if [ "$SEG_READER" = 1 ] && [ $i -gt $SEG_CW ]; then SEG_READ_CAND=1; return 0; fi
+  fi
+  add_shape "epic${US}${verb}"
+}
+
 # card_like WORD: WORD may be a card number: 14, #14, an issue URL, a word
 # the hook cannot read with $ or ` in it, or digits with glob/brace
 # characters (1?, {14,}); not a path or a name such as tests/*.sh
@@ -330,6 +435,7 @@ card_like() {
 pattern_word() {
   pattern_match "$1"
   [ "$PAT_GH" = 0 ] || parse_gh "$2" 0
+  [ "$PAT_EPIC" = 0 ] || parse_epic "$2"
   [ "$PAT_MOVE" = 0 ] && return 0
   card_like "${TOK[$2+1]:-}" || return 0
   case "$PAT_MOVE" in
@@ -508,7 +614,7 @@ while IFS= read -r line; do
   NTOK=${#TOK[@]}
   [ "$NTOK" -gt 0 ] || continue
   JOINED="${TOK[*]}"
-  OPEN=0; BR=0; ASG=0
+  OPEN=0; BR=0; ASG=0; SEG_DONE=0; SEG_READ_CAND=0
   # Every word whose basename is a command word is a candidate; each one is
   # parsed, so a decoy (sudo -u gh gh ...) cannot hide the real call behind
   # it. Command words match in any case: macOS file systems are
@@ -521,6 +627,7 @@ while IFS= read -r line; do
       [Bb][Oo][Aa][Rr][Dd]-[Mm][Oo][Vv][Ee]|[Bb][Oo][Aa][Rr][Dd]-[Mm][Oo][Vv][Ee].[Ss][Hh]) parse_move $i ;;
       [Mm][Oo][Vv][Ee].[Ss][Hh]) case "$LOW" in *adapters*) parse_move $i ;; esac ;;
       [Pp][Rr][Ee][Mm][Ii][Ss][Ee]-[Ss][Ee][Tt][Tt][Ll][Ee]|[Pp][Rr][Ee][Mm][Ii][Ss][Ee]-[Ss][Ee][Tt][Tt][Ll][Ee].[Ss][Hh]) parse_settle $i ;;
+      [Ee][Pp][Ii][Cc].[Ss][Hh]) parse_epic $i ;;
       [Cc][Uu][Rr][Ll]) API=1; API_DIRS="$API_DIRS$NL$CUR_DIRS"; [ -n "$CUR_DYN" ] && API_DYN="$CUR_DYN" ;;
       [Xx][Aa][Rr][Gg][Ss]) OPEN=1 ;;
       '{') BR=$((BR + 1)) ;;
@@ -547,6 +654,16 @@ while IFS= read -r line; do
     esac
     i=$((i + 1))
   done
+  # G5: a reader's output of epic.sh piped on may only reach another reader
+  # (cat epic.sh | bash -s set-intent ... runs it)
+  fed=0
+  if [ "$before" = '|' ] && [ "${RPIPE[sid]:-0}" = 1 ]; then
+    fed=1
+    seg_reader
+    [ "$SEG_READER" = 1 ] || add_shape "epic${US}"
+  fi
+  RPIPE[sid]=0
+  if [ "$after" = '|' ] && { [ "$SEG_READ_CAND" = 1 ] || [ "$fed" = 1 ]; }; then RPIPE[sid]=1; fi
   # track_cd only for a segment it may act on: most start with an ordinary
   # command word, and bash 3.2 copies a function's whole body on every call
   if [ $BR = 0 ] && ! starts_compound "${TOK[0]}"; then
@@ -569,6 +686,10 @@ if [ "$API" = 1 ]; then
       add_shape "rawmerge" "$API_DIRS" "$API_DYN" ;;
   esac
 fi
+
+# G5: input redirected from epic.sh (bash < epic.sh) has no word for the script
+EPIC_REDIR='<[[:space:]]*[^[:space:];&|()<>]*epic\.sh'
+if [[ "$LOW" =~ $EPIC_REDIR ]]; then add_shape "epic${US}" "${SDIRS[0]}" "${SDYN[0]}"; fi
 
 [ ${#SHAPES[@]} -gt 0 ] || exit 0
 
@@ -851,6 +972,8 @@ while [ $k -lt ${#SHAPES[@]} ]; do
         is_dyn "$f3" && block "could not verify the repo of PR $f1 ($f3); blocking to be safe" ;;
       settle)
         block "only a person approves or confirms a premise proposal; run it in a terminal or use the board page" ;;
+      epic)
+        block "only a person or the supervisor changes an epic; use the board page or a terminal" ;;
       move)
         is_dyn "$f1" && block "could not verify card #$f1; blocking to be safe"
         is_dyn "$f2" && block "could not verify the state card #$f1 moves to ($f2); blocking to be safe" ;;
