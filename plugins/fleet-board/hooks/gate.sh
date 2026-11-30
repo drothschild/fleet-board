@@ -122,6 +122,7 @@ glob_runs() {
     if [ $wrap = 1 ]; then
       case "$w" in
         -*|[0-9]*|[a-z_]*=*) continue ;;
+        bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs|eval|*/bash|*/sh) continue ;;
         *[\*\?\[]*|*'{'*) pattern_match "$w"; [ "$PAT_EPIC" = 0 ] || { set +f; return 0; } ;;
       esac
       wrap=0
@@ -459,20 +460,28 @@ runs_pos() {
   local i=$1 j
   seg_reader
   [ "$i" -eq "$SEG_CW" ] && return 0
-  # find -exec, git bisect run: the word after runs
-  case "${TOK[i-1]:-}:${TOK[SEG_CW]##*/}" in
-    -exec:find|-execdir:find|-ok:find|-okdir:find|run:git) return 0 ;;
-  esac
-  case "${TOK[SEG_CW]##*/}" in
-    bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs|eval) ;;
-    *) return 1 ;;
-  esac
-  j=$((SEG_CW + 1))
-  while [ $j -lt "$i" ]; do
-    case "${TOK[j]}" in -*|[0-9]*|[A-Za-z_]*=*) ;; *) return 1 ;; esac
-    j=$((j + 1))
+  # walk back over options, numbers, assignments and further wrappers (timeout 60
+  # bash ...) to a wrapper command word, find's -exec or git bisect's run
+  j=$((i - 1))
+  while [ $j -gt "$SEG_CW" ]; do
+    case "${TOK[j]}:${TOK[SEG_CW]##*/}" in
+      -exec:find|-execdir:find|-ok:find|-okdir:find|run:git) return 0 ;;
+    esac
+    case "${TOK[j]}" in
+      -*|[0-9]*|[A-Za-z_]*=*) ;;
+      *) is_runner "${TOK[j]##*/}" || return 1 ;;
+    esac
+    j=$((j - 1))
   done
-  return 0
+  is_runner "${TOK[SEG_CW]##*/}"
+}
+
+# is_runner NAME: a shell or a wrapper that runs the word after its options
+is_runner() {
+  case "$1" in
+    bash|sh|zsh|dash|ksh|.|source|exec|command|env|nohup|timeout|nice|sudo|xargs|eval) return 0 ;;
+  esac
+  return 1
 }
 
 # parse_epic I: epic.sh VERB ... (G5): read, list, pending and report are allowed,
@@ -519,9 +528,12 @@ pattern_word() {
   [ "$PAT_GH" = 0 ] || parse_gh "$2" 0
   case "$PAT_EPIC" in
     1) parse_epic "$2" ;;
-    # a pattern for any script with no word after it gives epic.sh no verb (the
-    # quoted '*.sh' of find -name is lexed again as a command of its own)
-    2) runs_pos "$2" && [ -n "${TOK[$2+1]:-}" ] && parse_epic "$2" ;;
+    # a pattern for any script that is the whole command gives epic.sh no verb (the
+    # quoted '*.sh' of find -name is lexed again as a command of its own); under
+    # xargs, or after . or source, the verb comes from elsewhere
+    2) if runs_pos "$2"; then
+         [ "$NTOK" = 1 ] && [ "$OPEN" != 1 ] || parse_epic "$2"
+       fi ;;
   esac
   [ "$PAT_MOVE" = 0 ] && return 0
   card_like "${TOK[$2+1]:-}" || return 0
