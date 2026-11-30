@@ -564,7 +564,9 @@ for c in "echo set-intent 1 f | xargs scripts/[!dinl]???.sh" \
          "timeout 60 bash scripts/[!dinl]???.sh set-intent 1 f" \
          "nohup timeout 60 scripts/[!dinl]???.sh set-intent 1 f" \
          "find . -maxdepth 0 -exec bash scripts/[!dinl]???.sh set-intent 1 f ';'" \
-         "git bisect run bash scripts/[!dinl]???.sh set-intent 1 f"; do
+         "git bisect run bash scripts/[!dinl]???.sh set-intent 1 f" \
+         "nohup /usr/bin/env scripts/[!dinl]???.sh create --title-file f" \
+         "/usr/bin/env /usr/bin/nice scripts/[!dinl]???.sh create --title-file f"; do
   run_hook bash.json "$c"
   assert_exit "G5 round 4 blocks: $c: exit 2" 2
 done
