@@ -292,6 +292,170 @@ printf 'Titled\n\n' > "$WORK/nl.txt"
 run "$R" create --title-file "$WORK/nl.txt"
 eq "create: trailing newlines dropped" "$(ej "$R" .title 7)" '"Titled"'
 
+
+# --- record ------------------------------------------------------------------
+# rec_file <name> <json>: writes a record file and prints its path
+rec_file() { printf '%s' "$2" > "$WORK/$1"; printf '%s' "$WORK/$1"; }
+first() {
+  rec_file first.json "{\"pr\": 41, \"merge_commit\": \"$(printf 'a%.0s' $(seq 40))\", \"built\": \"the record\", \"decisions\": [\"d1\"], \"departures\": [\"p1\"], \"intent\": ${1:-null}}"
+}
+logn() { if [ -f "$1/.fleet-board/epics/$2/log.jsonl" ]; then grep -c . "$1/.fleet-board/epics/$2/log.jsonl"; else echo 0; fi; }
+lastlog() { tail -n 1 "$1/.fleet-board/epics/$2/log.jsonl" | jq -c "$3"; }
+
+R="$(mkrepo rec)"
+run "$R" create --title-file "$(title)"
+card "$R" 7 done 1 '[]' '"https://github.com/o/r/pull/41"'
+card "$R" 5 done 2 '[]' '"https://github.com/o/r/pull/40"'
+run "$R" record 1 7 "$(first)"
+eq "record appends: rc" "$RC" "0"
+eq "record appends: one line" "$(logn "$R" 1)" "1"
+eq "record appends: fields" "$(lastlog "$R" 1 '{card, pr, merge_commit: (.merge_commit | length), built, decisions, departures, design_rev}')" \
+  '{"card":7,"pr":41,"merge_commit":40,"built":"the record","decisions":["d1"],"departures":["p1"],"design_rev":0}'
+eq "record appends: at is a timestamp" "$(lastlog "$R" 1 '.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")')" "true"
+eq "record, intent null: attention unchanged" "$(ej "$R" .attention 1)" "[]"
+
+run "$R" record 1 7 "$(first)"
+eq "record twice: rc" "$RC" "1"
+eq "record twice: message" "$ERR" "fleet-board: card C7 is already recorded in E1"
+eq "record twice: still one line" "$(logn "$R" 1)" "1"
+
+run "$R" create --title-file "$(title)"
+run "$R" record 1 5 "$(first)"
+eq "record, wrong epic: rc" "$RC" "1"
+eq "record, wrong epic: no log" "$(logn "$R" 1)" "1"
+run "$R" record 9 5 "$(first)"
+eq "record, missing epic: rc 3" "$RC" "3"
+
+# designs
+R="$(mkrepo recd)"
+printf 'design one\n' > "$WORK/d1.md"; printf 'design two\n' > "$WORK/d2.md"; printf 'design three\n' > "$WORK/d3.md"
+run "$R" create --title-file "$(title)" --design-file "$WORK/d1.md"
+run "$R" create --title-file "$(title)"
+for n in 7 8 9 10 11 12 13; do card "$R" "$n" done 1 '[]' "\"https://github.com/o/r/pull/$n\""; done
+card "$R" 20 done 2 '[]' '"https://github.com/o/r/pull/20"'
+E1="$R/.fleet-board/epics/1"
+run "$R" record 1 7 "$(first)" --design-file "$WORK/d2.md"
+eq "record with a design: rc" "$RC" "0"
+eq "record with a design: revisions/1.md holds the old text" "$(cat "$E1/revisions/1.md")" "design one"
+eq "record with a design: design.md is new" "$(cat "$E1/design.md")" "design two"
+eq "record with a design: design_rev 2" "$(ej "$R" .design_rev 1)" "2"
+eq "record with a design: log line design_rev 2" "$(lastlog "$R" 1 .design_rev)" "2"
+
+run "$R" record 2 20 "$(first)" --design-file "$WORK/d2.md"
+eq "record, first design: rc" "$RC" "0"
+eq "record, first design: no revisions/0.md" "$([ -e "$R/.fleet-board/epics/2/revisions/0.md" ] && echo yes || echo no)" "no"
+eq "record, first design: design_rev 1" "$(ej "$R" .design_rev 2)" "1"
+
+: > "$WORK/empty.md"
+run "$R" record 1 8 "$(first)" --design-file "$WORK/empty.md"
+eq "record, empty design file: rc" "$RC" "1"
+eq "record, empty design file: no log line" "$(logn "$R" 1)" "1"
+eq "record, empty design file: design.md unchanged" "$(cat "$E1/design.md")" "design two"
+eq "record, empty design file: design_rev unchanged" "$(ej "$R" .design_rev 1)" "2"
+run "$R" record 1 8 "$(first)" --design-file /nonexistent
+eq "record, missing design: rc" "$RC" "1"
+eq "record, missing design: no log line" "$(logn "$R" 1)" "1"
+
+run "$R" record 1 8 "$(first)" --design-file "$WORK/d3.md" --expect-rev 1
+eq "record, stale rev: rc 4" "$RC" "4"
+eq "record, stale rev: message" "$ERR" "fleet-board: E1 is at design revision 2, not 1"
+eq "record, stale rev: no log line" "$(logn "$R" 1)" "1"
+eq "record, stale rev: design unchanged" "$(cat "$E1/design.md")" "design two"
+run "$R" record 1 8 "$(first)" --expect-rev 2
+eq "record, matching rev: rc" "$RC" "0"
+eq "record, matching rev: design_rev kept" "$(lastlog "$R" 1 .design_rev)" "2"
+
+run "$R" record 1 9 "$(first '"x"')"
+eq "record, intent paragraph: rc" "$RC" "0"
+eq "record, intent paragraph: attention" "$(ej "$R" '.attention | map({reason, card})' 1)" '[{"reason":"contradicts the intent: x","card":9}]'
+eq "record, intent paragraph: attention at" "$(ej "$R" '.attention[0].at | type' 1)" '"string"'
+
+run "$R" record 1 10 "$(rec_file un.json '{"unrecorded": true, "pr": 10}')"
+eq "record unrecorded: rc" "$RC" "0"
+eq "record unrecorded: log line" "$(lastlog "$R" 1 '{card, pr, unrecorded}')" '{"card":10,"pr":10,"unrecorded":true}'
+eq "record unrecorded: attention" "$(ej "$R" '.attention[-1] | {reason, card}' 1)" '{"reason":"not recorded: the record session failed 3 times","card":10}'
+
+A_BEFORE="$(ej "$R" .attention 1)"
+run "$R" record 1 11 "$(rec_file sk.json '{"skipped": "pull request was closed without merging", "pr": 11}')"
+eq "record skipped: rc" "$RC" "0"
+eq "record skipped: log line" "$(lastlog "$R" 1 '{card, pr, skipped}')" '{"card":11,"pr":11,"skipped":"pull request was closed without merging"}'
+eq "record skipped: attention unchanged" "$(ej "$R" .attention 1)" "$A_BEFORE"
+
+N_BEFORE="$(logn "$R" 1)"
+for bad in '{"x":1}' '[]' 'not json' '{"unrecorded": false, "pr": 1}' '{"skipped": "", "pr": 1}' \
+           '{"pr": 1, "merge_commit": null, "built": "b", "decisions": [1], "departures": [], "intent": null}' \
+           '{"pr": 1, "merge_commit": "abc", "built": "b", "decisions": [], "departures": [], "intent": null}' \
+           '{"pr": "1", "merge_commit": null, "built": "b", "decisions": [], "departures": [], "intent": null}' \
+           '{"pr": 1, "merge_commit": null, "built": "b", "decisions": [], "departures": [], "intent": null} {"pr": 2}'; do
+  run "$R" record 1 12 "$(rec_file bad.json "$bad")"
+  eq "record, bad file $bad: rc 2" "$RC" "2"
+done
+eq "record, bad files: nothing written" "$(logn "$R" 1)" "$N_BEFORE"
+run "$R" record 1 12 "$(rec_file un2.json '{"unrecorded": true, "pr": 12}')" --design-file "$WORK/d3.md"
+eq "record, a design with the unrecorded shape: rc 2" "$RC" "2"
+
+# --- approve-design ----------------------------------------------------------
+N_BEFORE="$(logn "$R" 1)"
+run "$R" approve-design 1 "$WORK/d3.md"
+eq "approve-design: rc" "$RC" "0"
+eq "approve-design: revisions/2.md" "$(cat "$E1/revisions/2.md")" "design two"
+eq "approve-design: design.md" "$(cat "$E1/design.md")" "design three"
+eq "approve-design: design_rev 3" "$(ej "$R" .design_rev 1)" "3"
+eq "approve-design: log untouched" "$(logn "$R" 1)" "$N_BEFORE"
+run "$R" approve-design 1 "$WORK/empty.md"
+eq "approve-design, empty file: rc" "$RC" "1"
+eq "approve-design, empty file: design_rev unchanged" "$(ej "$R" .design_rev 1)" "3"
+run "$R" approve-design 9 "$WORK/d3.md"
+eq "approve-design, missing epic: rc 3" "$RC" "3"
+
+# --- fail --------------------------------------------------------------------
+run "$R" fail 1 13
+eq "fail counts: first" "$OUT" "1"
+run "$R" fail 1 13
+eq "fail counts: second" "$OUT" "2"
+run "$R" record 1 13 "$(first)"
+eq "fail counts: record clears the count" "$(jq -c 'has("13")' "$E1/failures.json")" "false"
+run "$R" fail 9 13
+eq "fail, missing epic: rc 3" "$RC" "3"
+
+# --- pending -----------------------------------------------------------------
+R="$(mkrepo pend)"
+run "$R" pending
+eq "pending, no epics dir: rc" "$RC" "0"
+eq "pending, no epics dir: []" "$OUT" "[]"
+run "$R" create --title-file "$(title)"
+card "$R" 7 done 1 '[]' '"https://github.com/o/r/pull/7"'
+card "$R" 3 done 1 '[]' '"https://github.com/o/r/pull/3"'
+card "$R" 4 done 1 '[]' 'null'
+card "$R" 5 in_review 1 '[]' '"https://github.com/o/r/pull/5"'
+card "$R" 6 done null '[]' '"https://github.com/o/r/pull/6"'
+run "$R" pending
+eq "pending lists: rc" "$RC" "0"
+eq "pending lists: by card number" "$(jq -c . <<<"$OUT")" \
+  '[{"epic":1,"card":3,"pr_url":"https://github.com/o/r/pull/3","failures":0},{"epic":1,"card":7,"pr_url":"https://github.com/o/r/pull/7","failures":0}]'
+run "$R" record 1 3 "$(first)"
+run "$R" pending
+eq "pending, recorded: gone" "$(jq -c 'map(.card)' <<<"$OUT")" "[7]"
+run "$R" fail 1 7; run "$R" fail 1 7
+run "$R" pending
+eq "pending carries failures" "$(jq -c 'map(.failures)' <<<"$OUT")" "[2]"
+card "$R" 8 done 9 '[]' '"https://github.com/o/r/pull/8"'
+run "$R" pending
+eq "pending, missing epic: rc" "$RC" "0"
+eq "pending, missing epic: not listed" "$(jq -c 'map(.card)' <<<"$OUT")" "[7]"
+eq "pending, missing epic: warning" "$ERR" "fleet-board: warning: card C8 names epic E9, which cannot be read"
+printf 'not json' > "$R/.fleet-board/epics/1/epic.json"
+run "$R" pending
+eq "pending, malformed epic: not listed" "$OUT" "[]"
+eq "pending, malformed epic: warnings" "$(printf '%s\n' "$ERR" | grep -c 'which cannot be read')" "2"
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$R/.fleet-board/epics"
+  run "$R" pending
+  chmod 755 "$R/.fleet-board/epics"
+  eq "pending, epics unreadable: rc 1" "$RC" "1"
+  eq "pending, epics unreadable: nothing on stdout" "$OUT" ""
+fi
+
 # --- usage -------------------------------------------------------------------
 run "$R"
 eq "usage: no verb" "$RC" "2"

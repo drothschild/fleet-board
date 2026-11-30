@@ -375,6 +375,99 @@ for c in "bash scripts/premise-settle.sh approve 12"; do
   assert_silent_allow "G4 is inert with no .fleet-board.yml: $c"
 done
 
+
+# ---------------------------------------------------------------------------
+# G5: only a person or the supervisor changes an epic
+setup_case human
+card_routes > "$ROUTES"
+G5MSG="fleet-board gate: only a person or the supervisor changes an epic; use the board page or a terminal"
+for c in "epic.sh record 1 7 f.json" \
+         "bash scripts/epic.sh set-intent 1 f" \
+         "epic.sh approve-design 1 f" \
+         "epic.sh create --title-file f" \
+         "epic.sh set-state 1 closed" \
+         "epic.sh clear-attention 1 0" \
+         "epic.sh fail 1 7" \
+         "epic.sh export 1" \
+         "epic.sh choose-sample 1 a" \
+         "bash /opt/fleet/plugins/fleet-board/scripts/EPIC.SH set-state 1 closed" \
+         "scripts/epi?.sh set-intent 1 f" \
+         "bash scripts/epic.sh" \
+         "echo ok; scripts/epic.sh set-state 1 open"; do
+  run_hook bash.json "$c"
+  assert_blocked "G5 blocks: $c" "$G5MSG"
+done
+for c in "epic.sh read 1" "epic.sh list" "epic.sh list --all" "epic.sh pending" "epic.sh report 1" \
+         "bash plugins/fleet-board/scripts/epic.sh read 1"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 allows: $c"
+done
+run_hook bash.json 'epic.sh "$V" 1'
+assert_blocked "G5 unknown: a verb in a variable" "$G5MSG"
+run_hook bash.json 'echo list | xargs epic.sh'
+assert_blocked "G5 unknown: words from xargs" "$G5MSG"
+for c in "cat scripts/epic.sh" \
+         "sed -n 1,5p scripts/epic.sh" \
+         "grep -n create scripts/epic.sh" \
+         "git diff origin/main -- scripts/epic.sh" \
+         "git log --oneline -- scripts/epic.sh" \
+         "sed -i.bak 's/a/b/' scripts/epic.sh" \
+         "grep -rn epic plugins/" \
+         "rg epic scripts/epic.sh" \
+         "head -5 scripts/epic.sh" \
+         "tail -5 scripts/epic.sh" \
+         "wc -l scripts/epic.sh" \
+         "diff scripts/epic.sh /tmp/epic.sh" \
+         "ls scripts/epic.sh" \
+         "bash -n scripts/epic.sh" \
+         "ls scripts/*.sh" \
+         "if cat scripts/epic.sh; then :; fi" \
+         "cat scripts/epic.sh | head -3"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 reads: $c"
+done
+for c in "timeout 60 epic.sh approve-design 1 f" \
+         "env X=1 epic.sh set-intent 1 f" \
+         "nohup epic.sh create --title-file f" \
+         "command epic.sh set-state 1 closed" \
+         "exec epic.sh fail 1 7" \
+         "xargs epic.sh set-intent 1" \
+         "find . -exec scripts/epic.sh set-intent 1 f ';'" \
+         ". scripts/epic.sh" \
+         "source scripts/epic.sh" \
+         "bash -x scripts/epic.sh record 1 7 f.json" \
+         "git bisect run scripts/epic.sh approve-design 1 f" \
+         "git -c alias.x='!scripts/epic.sh set-intent 1 f' x" \
+         "sudo -u x epic.sh set-intent 1 f" \
+         "bash -c 'scripts/epic.sh set-intent 1 f'" \
+         "cat scripts/epic.sh | bash -s set-intent 1 f" \
+         "bash < scripts/epic.sh" \
+         "X=scripts/epic.sh git log" \
+         "git -c core.pager=cat log -- scripts/epic.sh" \
+         "git grep -Oscripts/epic.sh x" \
+         "git rebase --exec scripts/epic.sh main" \
+         "rg --pre scripts/epic.sh x" \
+         "sed -n 's/x/y/e' scripts/epic.sh" \
+         "sed '1e scripts/epic.sh fail 1 7' x" \
+         "sed -f prog.sed scripts/epic.sh" \
+         "sed --expression=1e scripts/epic.sh"; do
+  run_hook bash.json "$c"
+  assert_blocked "G5 wrapped: $c" "$G5MSG"
+done
+for c in "timeout 60 epic.sh read 1" "env X=1 epic.sh list"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 wrapped reader: $c"
+done
+for c in "grep -rn epic plugins/" "git commit -m 'the epic record'" "echo epic"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 never matches the bare word epic: $c"
+done
+setup_case none
+for c in "epic.sh record 1 7 f.json" "bash scripts/epic.sh set-intent 1 f" "epic.sh approve-design 1 f"; do
+  run_hook bash.json "$c"
+  assert_silent_allow "G5 is inert with no .fleet-board.yml: $c"
+done
+
 # ---------------------------------------------------------------------------
 # AC4.1 + AC4.3 shell-syntax-cannot-bypass
 setup_case human
