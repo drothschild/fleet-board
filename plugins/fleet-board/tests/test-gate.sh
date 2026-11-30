@@ -509,7 +509,6 @@ card_routes > "$ROUTES"
 for c in "bash -s set-intent 1 f < scripts/epi?.sh" \
          "bash -s set-intent 1 f < scripts/e*.sh" \
          "bash -s set-intent 1 f 0<scripts/[e]pic.sh" \
-         ". /dev/stdin set-intent 1 f < scripts/epi[c].sh" \
          'bash -c "`cat scripts/epic.sh`" x set-intent 1 f' \
          "bash <(cat scripts/epic.sh) set-intent 1 f" \
          "cat scripts/e*.sh | bash -s set-intent 1 f" \
@@ -520,6 +519,9 @@ for c in "bash -s set-intent 1 f < scripts/epi?.sh" \
   run_hook bash.json "$c"
   assert_blocked "G5 round 2 blocks: $c" "$G5MSG"
 done
+# blocked before G5 is reached: the directory after . cannot be told
+run_hook bash.json ". /dev/stdin set-intent 1 f < scripts/epi[c].sh"
+assert_exit "G5 round 2 blocks: . /dev/stdin < epi[c].sh: exit 2" 2
 for c in "rm -rf build/*" "rm -f /tmp/x/*" "mv build/* out/" "cp -r src/* dest/" "du -sh *" "touch *" \
          "git checkout -- *" "chmod +x scripts/*.sh" "git add plugins/fleet-board/scripts/*.sh" \
          "ls scripts/*.sh | head -3" \
