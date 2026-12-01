@@ -184,6 +184,18 @@ this run has used fewer than `followups.auto_ready_cap` (default 5) places; any 
 Set `premise_check.enabled: false` to turn the check and the drafting off. `models.checker` picks the model
 (default `sonnet`).
 
+## Epic record
+
+When a card that belongs to an epic merges, a record session reads the merged change and the card's reports in a
+throwaway checkout and records what was built in the epic's log, with the decisions its siblings rely on and where it
+departed from the design. When the design changed, it writes a new revision of it. A sibling that has not started and
+whose Scope or acceptance the record contradicts loses its premise stamp, so the premise check runs before it starts,
+even if a person moves it into Ready first. A pull request closed without merging is logged as skipped. A record
+that fails counts on the epic, never on the card: after three failures the card is logged as unrecorded and the
+epic is flagged for a person. The card stays in Done throughout.
+
+Set `epics.record: false` to turn it off. `models.architect_record` picks the model (default `sonnet`).
+
 ## Merger and deploys
 
 Under `merge.policy: auto` the supervisor merges a reviewed PR, runs the card's `## After merge` steps, then runs the **merger**: a role that follows a persona to do project-specific work after a merge, such as a deploy, and to judge a refused merge. It never merges and never moves a card.

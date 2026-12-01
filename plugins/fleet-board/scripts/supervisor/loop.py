@@ -464,6 +464,8 @@ class Supervisor:
         self.state.event('action_failed', card=card, action=action_name, error=message)
         if type(card) is not int or card <= 0:
             return
+        if action_name == 'record_epic':
+            return   # a record counts on its epic, never on the Done card (its limit would block a merged card)
         if isinstance(exc, ValueError) and str(exc) == DUPLICATE_ADMISSION:
             return   # a second admission of a running card: the running action is not at fault
         try:

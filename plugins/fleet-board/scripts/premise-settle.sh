@@ -13,7 +13,7 @@
 # propose stores the file's proposal (adding `at`); it is the supervisor's only use of this script.
 # approve (a Blocked card with a rewrite proposal): replaces the body's ## Scope section and the
 #   acceptance with the proposal's, keeps blocked_by, clears the proposal, moves the card to ready and
-#   stamps it by approve with the proposal's head.
+#   stamps it by approve with the proposal's head (removing premise_recheck, as every stamp does).
 # confirm (a Blocked card with a close proposal): adds the label fleet:closed-as-built, clears the
 #   proposal and moves the card to done.
 # reject: clears the proposal and leaves the state.
@@ -87,7 +87,7 @@ case "$VERB" in
     BODY="$(fl_replace_scope "$(jq -r '.body // ""' <<<"$CARD")" "$SCOPE")" || fb_die 1 "cannot rewrite the Scope of card #$N"
     jq --arg body "$BODY" --arg now "$NOW" '
       .body = $body | .acceptance = .proposal.acceptance
-      | .premise = {sha: .proposal.head, at: $now, by: "approve"}
+      | .premise = {sha: .proposal.head, at: $now, by: "approve"} | del(.premise_recheck)
       | .proposal = null | .state = "ready" | .updated_at = $now' <<<"$CARD" > "$TMP" || fb_die 1 "cannot update card #$N"
     fl_write_card "$N" "$TMP" || exit 1 ;;
   confirm)

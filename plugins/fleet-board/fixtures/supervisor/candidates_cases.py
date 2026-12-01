@@ -59,7 +59,7 @@ def test_unlisted_script_is_refused(base):
     assert 'tick-plan.sh' in scripts.ALLOWED and 'board-list.sh' in scripts.ALLOWED, scripts.ALLOWED
     assert 'premise-settle.sh' in scripts.ALLOWED, scripts.ALLOWED
     assert 'card-lint.sh' in scripts.ALLOWED, scripts.ALLOWED
-    assert len(scripts.ALLOWED) == 24, len(scripts.ALLOWED)
+    assert len(scripts.ALLOWED) == 25, len(scripts.ALLOWED)
 
 
 def test_stack_land_is_an_allowed_script(base):

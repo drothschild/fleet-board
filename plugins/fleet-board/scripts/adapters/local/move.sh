@@ -22,15 +22,17 @@ fi
 [ "$(jq -r '.state // ""' <<<"$CARD")" = "$TARGET" ] && exit 0
 TMP="$(mktemp)" || fb_die 1 "cannot create a temporary file"
 trap 'rm -f "$TMP"; fb_lock_release "$FB_LOCK"' EXIT
-# Into Ready from another state re-stamps the card, unless the supervisor moves it
+# Into Ready from another state re-stamps the card, unless the supervisor moves it or an epic's record marked
+# it for a recheck (premise_recheck true: the premise check stamps it before it starts)
 PREM=null
-if [ "$TARGET" = ready ] && [ "${FLEET_BOARD_ACTOR:-}" != supervisor ]; then PREM="$(fl_premise_json move)"; fi
+if [ "$TARGET" = ready ] && [ "${FLEET_BOARD_ACTOR:-}" != supervisor ] \
+    && [ "$(jq -r '.premise_recheck == true' <<<"$CARD")" != true ]; then PREM="$(fl_premise_json move)"; fi
 # Out of Blocked by a person: an open premise proposal is rejected (the supervisor's own move keeps it)
 CLEAR=false
 if [ "$FROM" = blocked ] && [ "${FLEET_BOARD_ACTOR:-}" != supervisor ] \
     && jq -e '(.proposal | type) == "object"' <<<"$CARD" >/dev/null 2>&1; then CLEAR=true; fi
 jq --arg s "$TARGET" --arg now "$(fl_now)" --argjson prem "$PREM" --argjson clear "$CLEAR" \
-  '.state = $s | .updated_at = $now | (if $prem != null then .premise = $prem else . end)
+  '.state = $s | .updated_at = $now | (if $prem != null then .premise = $prem | del(.premise_recheck) else . end)
    | (if $clear then .proposal = null else . end)' <<<"$CARD" > "$TMP" \
   || fb_die 1 "cannot update card #$N"
 fl_write_card "$N" "$TMP" || exit 1
