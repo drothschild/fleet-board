@@ -3511,7 +3511,8 @@ def test_a_card_without_an_epic_has_no_epic_section(base):
 
 
 def test_an_unreadable_epic_gives_no_section_and_one_event(base):
-    for name, read in (('absent', fail_with('epic E9 does not exist', 3)), ('no-revision', ok('{"id": 9}\n'))):
+    for name, read in (('absent', fail_with('epic E9 does not exist', 3)), ('no-revision', ok('{"id": 9}\n')),
+                       ('bool-revision', ok('{"id": 9, "design_rev": true}\n'))):
         sub = Path(base) / name
         sub.mkdir()
         b = board_for(sub)
@@ -3523,6 +3524,51 @@ def test_an_unreadable_epic_gives_no_section_and_one_event(base):
         assert epic_events(b) == ['E9 could not be read for C12'], (name, b.state.events)
         assert b.card()['state'] == 'in_progress', name
         wait_for(started)
+
+
+def test_an_epic_with_no_design_yet_still_gives_a_section(base):
+    # epic.sh create without a design file gives design_rev 0 and an empty design: the default state of an epic
+    b = board_for(base)
+    view = dict(EPIC_VIEW, title='Calculator\nsecond line', intent='', design='', design_rev=0, log=[])
+    child_of_epic(b, read=ok(json.dumps(view) + '\n'))
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'start')
+    assert started.kind == 'session', started
+    want = '## Epic\nE1: Calculator\n\n### Intent\nnone\n\n### Design (revision 0)\nnone\n'
+    assert b.prompt().endswith(want), b.prompt()
+    assert not epic_events(b), b.state.events
+    wait_for(started)
+
+
+def test_a_continued_implementor_and_a_drafting_checker_carry_the_epic(base):
+    b = board_for(base, 'in_progress')
+    child_of_epic(b)
+    b.put_note({'implementor_attempts': 1, 'branch': BRANCH, 'worktree': b.worktree, 'round': 0})
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'continue_implementor', state='in_progress')
+    assert started.kind == 'session' and started.action.role == 'implementor', started
+    assert b.prompt().endswith(EPIC_SECTION + '\n'), b.prompt()
+    wait_for(started)
+    sub = Path(base) / 'draft'
+    sub.mkdir()
+    b = draft_board(sub)
+    child_of_epic(b)
+    b.plans(check_plan('checker-drafted'))
+    started = begin_draft(b)
+    assert started.kind == 'session' and started.action.role == 'checker', started
+    assert b.prompt().endswith(EPIC_SECTION + EPIC_LOG + '\n'), b.prompt()
+    finish_all(b, started)
+
+
+def test_a_redispatched_role_keeps_the_epic_without_reading_it_again(base):
+    b = board_for(base)
+    child_of_epic(b)
+    started = started_implementor(b, 'no-verified', more=[{'report': 'implementor-ok'}])
+    outcome = run_role(b, started)
+    assert outcome.redispatch is True, outcome
+    b.driver.finish(started.action, wait_for(started))
+    assert EPIC_SECTION in b.prompt(2), b.prompt(2)
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
 
 
 def test_an_evidence_reviewer_is_given_the_epic_as_a_file(base):

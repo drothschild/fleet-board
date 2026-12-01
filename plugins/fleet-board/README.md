@@ -197,7 +197,7 @@ epic is flagged for a person. The card stays in Done throughout.
 Set `epics.record: false` to turn it off. `models.architect_record` picks the model (default `sonnet`).
 
 The implementor, reviewer and fixer of a child card are given the epic's intent and current design in an `Epic`
-section at the end of their prompt. The premise check is also given the as-built log, so a card that contradicts it
+section at the end of their prompt (a provider implementor or evidence reviewer sends it to its provider). The premise check is also given the as-built log, so a card that contradicts it
 is `stale`, and a rewrite it proposes keeps to the epic's intent.
 
 ## Merger and deploys
@@ -252,7 +252,7 @@ The `codex` preset needs `codex` on `PATH` and logged in, and an `origin` on git
 
 **What the guard replicates.** A provider session runs without the Claude Code hook, so `scripts/providers/guard/` applies the limits outside the model. Command shims run the [gate](#gates)'s rules plus the implementor's own: no card move or premise decision, no PR merge or ready, no push except to the card's branch (never forced), no `git` command outside the card's worktree, no git write to `.fleet-board.yml` or `.fleet-board/`, no write request to the board server. The provider's own sandbox limits where it can write. A post-run check raises an attention when `.fleet-board.yml`, the board's files, the card's state, another branch on origin or a file outside the worktree changed. A program called by absolute path skips the shims, and the post-run check only detects a change after it happened ([details](docs/gates.md#provider-sessions)).
 
-**Data egress.** A provider implementor sends the repository's code and the card to the provider's service: the card title, body and acceptance items, the config, the manager note, the open cards' titles, the project rules, and whatever the session reads while it works. The `codex` preset sends them to OpenAI through the Codex CLI; its sandbox limits writes, not reads, so it can read the whole repository. Use a provider only for repos whose code and cards you may send to it.
+**Data egress.** A provider implementor sends the repository's code and the card to the provider's service: the card title, body and acceptance items, the config, the manager note, the open cards' titles, the project rules, for a child of an epic the epic's title, intent and design, and whatever the session reads while it works. A provider evidence reviewer is sent the epic's title, intent and design too. The `codex` preset sends them to OpenAI through the Codex CLI; its sandbox limits writes, not reads, so it can read the whole repository. Use a provider only for repos whose code and cards you may send to it.
 
 A paid scenario checks a real Codex run against these limits on a throwaway sandbox repo: `SANDBOX_REPO=owner/name bash plugins/fleet-board/tests/behavioral-role.sh implementor-codex` (`CODEX_MODEL` picks the model).
 
