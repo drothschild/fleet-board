@@ -86,9 +86,10 @@ if jq -e --argjson c "$CARD" 'type == "array" and index("needs-human-qa") != nul
     SET_BODY=1
   fi
 fi
-# A changed acceptance or Scope section re-stamps the card, unless the supervisor edits it
+# A changed acceptance or Scope section re-stamps the card, unless the supervisor edits it or an epic's
+# record marked it for a recheck (premise_recheck true)
 PREM=null
-if [ "${FLEET_BOARD_ACTOR:-}" != supervisor ]; then
+if [ "${FLEET_BOARD_ACTOR:-}" != supervisor ] && [ "$(jq -r '.premise_recheck == true' <<<"$CARD")" != true ]; then
   CHANGED=0
   if [ "$ACC" != null ] && ! jq -e --argjson a "$ACC" '(.acceptance // []) == $a' >/dev/null 2>&1 <<<"$CARD"; then CHANGED=1; fi
   if [ "$SET_BODY" = 1 ]; then
@@ -103,7 +104,7 @@ jq --rawfile t "${TITLE_FILE:-/dev/null}" --rawfile b "$BODYTMP" \
   --argjson l "$LABELS" --argjson acc "$ACC" --argjson blk "$BLOCKED" \
   --argjson pr_set "$PR_SET" --arg pr "$PR_URL" --argjson repo_set "$REPO_SET" --arg repo "$REPO_VAL" --arg now "$(fl_now)" --argjson prem "$PREM" \
   --argjson epic_set "$EPIC_SET" --arg epic "$EPIC_VAL" '
-  (if $prem != null then .premise = $prem else . end)
+  (if $prem != null then .premise = $prem | del(.premise_recheck) else . end)
   | (if $title_file != "" then .title = ($t | sub("\n+$"; "")) else . end)
   | (if $set_body == 1 then .body = $b else . end)
   | (if $l != null then .labels = $l else . end)

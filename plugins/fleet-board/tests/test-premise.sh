@@ -305,5 +305,48 @@ eq "set-followup nonsense: exit 2" "$?" 2
 eq "set-followup nonsense: the draft value is unchanged" "$(jq -r .followup.draft "$g")" failed
 eq "set-followup: the stamp is left alone" "$(jq -c .premise "$g")" "$STAMP_M"
 
+echo "Test: clear and premise_recheck"
+rc() { jq -c 'if has("premise_recheck") then .premise_recheck else "absent" end' "$REPO/.fleet-board/cards/$1.json"; }
+N="$(mkcard "$REPO" "cleared by a record")"; seed "$REPO" "$N" create
+inrepo "$REPO" bash "$SCRIPTS/premise.sh" clear "$N" >/dev/null 2>&1
+eq "clear: exit 0" "$?" 0
+eq "clear: premise is null" "$(jq -c .premise "$REPO/.fleet-board/cards/$N.json")" null
+eq "clear: premise_recheck is true" "$(rc "$N")" true
+eq "clear: moved then reports no premise stamp" "$(moved "$REPO" "$N" | jq -r .reason)" "no premise stamp"
+inrepo "$REPO" bash "$SCRIPTS/premise.sh" clear 99999 >/dev/null 2>&1
+eq "clear of a missing card: exit 3" "$?" 3
+inrepo "$REPO" bash "$SCRIPTS/premise.sh" clear "$N" extra >/dev/null 2>&1
+eq "clear with an extra argument: exit 2" "$?" 2
+inrepo "$REPO" bash "$SCRIPTS/adapters/local/edit.sh" "$N" --body-file "$WORK/body-newscope.md" >/dev/null 2>&1
+eq "a person's Scope edit of a flagged card: premise stays null" "$(jq -c .premise "$REPO/.fleet-board/cards/$N.json")" null
+eq "a person's Scope edit of a flagged card: flag kept" "$(rc "$N")" true
+inrepo "$REPO" bash "$SCRIPTS/adapters/local/edit.sh" "$N" --acceptance-file "$WORK/acc.md" >/dev/null 2>&1
+eq "a person's acceptance edit of a flagged card: premise stays null" "$(jq -c .premise "$REPO/.fleet-board/cards/$N.json")" null
+inrepo "$REPO" bash "$SCRIPTS/board-move.sh" "$N" ready >/dev/null 2>&1
+eq "a person's move of a flagged card into Ready: it moved" "$(jq -r .state "$REPO/.fleet-board/cards/$N.json")" ready
+eq "a person's move of a flagged card into Ready: premise stays null" "$(jq -c .premise "$REPO/.fleet-board/cards/$N.json")" null
+eq "a person's move of a flagged card into Ready: flag kept" "$(rc "$N")" true
+inrepo "$REPO" bash "$SCRIPTS/premise.sh" stamp "$N" --by check >/dev/null 2>&1
+eq "a check's stamp of a flagged card: by check" "$(pj "$REPO" "$N" .by)" '"check"'
+eq "a check's stamp of a flagged card: flag removed" "$(rc "$N")" '"absent"'
+N="$(mkcard "$REPO" "flagged and blocked")"; seed "$REPO" "$N" create
+inrepo "$REPO" bash "$SCRIPTS/premise.sh" clear "$N" >/dev/null 2>&1
+inrepo "$REPO" bash "$SCRIPTS/board-move.sh" "$N" blocked >/dev/null 2>&1
+inrepo "$REPO" bash "$SCRIPTS/board-move.sh" "$N" ready >/dev/null 2>&1
+eq "a person's move of a flagged card from Blocked into Ready: stamped by move" "$(pj "$REPO" "$N" .by)" '"move"'
+eq "a person's move of a flagged card from Blocked into Ready: flag removed" "$(rc "$N")" '"absent"'
+N="$(mkcard "$REPO" "flag false")"; seed "$REPO" "$N" create
+f="$REPO/.fleet-board/cards/$N.json"
+jq '.premise_recheck = false' "$f" > "$f.t" && mv "$f.t" "$f"
+inrepo "$REPO" bash "$SCRIPTS/board-move.sh" "$N" ready >/dev/null 2>&1
+eq "a move of a card whose flag is false: stamped by move" "$(pj "$REPO" "$N" .by)" '"move"'
+eq "a move of a card whose flag is false: flag removed" "$(rc "$N")" '"absent"'
+N="$(mkcard "$REPO" "edit flag false")"; seed "$REPO" "$N" create
+f="$REPO/.fleet-board/cards/$N.json"
+jq '.premise_recheck = false' "$f" > "$f.t" && mv "$f.t" "$f"
+inrepo "$REPO" bash "$SCRIPTS/adapters/local/edit.sh" "$N" --acceptance-file "$WORK/acc.md" >/dev/null 2>&1
+eq "an edit of a card whose flag is false: stamped by edit" "$(pj "$REPO" "$N" .by)" '"edit"'
+eq "an edit of a card whose flag is false: flag removed" "$(rc "$N")" '"absent"'
+
 printf '\npassed: %s  failed: %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -31,7 +31,7 @@ no file here. The gate's residual bypasses and false positives are listed in the
   Card JSON keys: `number`, `title`, `body` (prose only), `state` (canonical, else read as
   null with a warning), `labels`, `acceptance` (array of strings), `blocked_by` (array of
   card numbers on this board), `pr_url`, `pr_url_source` (`note`, `person` or null),
-  `created_at`, `updated_at`, `next_comment_id`, `comments`, `proposal` (null, or `{kind: rewrite|close, head, at, ...}` set by `premise-settle.sh propose`), `premise` (null, or `{sha, at, by}` stamped by create, edit of acceptance or Scope, move into ready, or `premise.sh stamp`; `FLEET_BOARD_ACTOR=supervisor` stops edit and move stamping), `epic` (a positive integer naming an existing epic, or absent: `board-create.sh --epic <id>`, `edit.sh --epic <id>` with an empty id clearing it, an `epic` on an `import-plan.sh` card; `fl_check_epic` in `epic-lib.sh` refuses an unknown or malformed id with exit 2 before anything is written, and `import-plan.sh` refuses one with exit 1 before its table (a null `epic` there means none); setting it never re-stamps; `read` and `list` rows return the id or null, and any other stored value reads as null). Every write goes through
+  `created_at`, `updated_at`, `next_comment_id`, `comments`, `proposal` (null, or `{kind: rewrite|close, head, at, ...}` set by `premise-settle.sh propose`), `premise` (null, or `{sha, at, by}` stamped by create, edit of acceptance or Scope, move into ready, or `premise.sh stamp`; `FLEET_BOARD_ACTOR=supervisor` stops edit and move stamping), `premise_recheck` (true, or absent: `premise.sh clear <n>` sets it with `premise` null when an epic's record names the card under `## Affects`; while it is true a person's move from Backlog into Ready, or edit of Scope or acceptance, does not stamp (a person's move into Ready from Blocked or a later column still stamps, so a card whose check failed can be started without one); every stamp write removes it: `premise.sh stamp`, the move and edit stamps, `premise-settle.sh approve`), `epic` (a positive integer naming an existing epic, or absent: `board-create.sh --epic <id>`, `edit.sh --epic <id>` with an empty id clearing it, an `epic` on an `import-plan.sh` card; `fl_check_epic` in `epic-lib.sh` refuses an unknown or malformed id with exit 2 before anything is written, and `import-plan.sh` refuses one with exit 1 before its table (a null `epic` there means none); setting it never re-stamps; `read` and `list` rows return the id or null, and any other stored value reads as null). Every write goes through
   `fl_write_card` under `fb_lock`. `fl_split_body` moves `## Acceptance` and `## Depends on`
   sections out of a body into the fields (first real heading wins, not inside a fence);
   `read` returns the stored prose and the fields side by side, never a rendered section.
@@ -109,8 +109,7 @@ no file here. The gate's residual bypasses and false positives are listed in the
   single jq decision table (start, continue_implementor, start_review, review, fix,
   mark_ready, merge, verify_main, finish, after_merge, merge_refusal, rerun_checks, checks_failed, to_human_qa, file_pending, block, unblock,
   skip, skip_no_acceptance, skip_card_lint, wait, advance_stage, review_stage, check_premise, draft_followup, record_epic).
-  With `epics.record` (default false, and keep it so until the driver runs `record_epic`: `driver.begin` refuses the
-  action, so each pass adds to the Done card's `action_failures`; `models.architect_record`, default sonnet) and `<board.dir>/epics` present, each
+  With `epics.record` (default true; `models.architect_record`, default sonnet) and `<board.dir>/epics` present, each
   card `epic.sh pending` lists gets one more row after the table: `record_epic`, reason `merged child of E<id> is not
   recorded`, `state: done`, `epic: <id>` (also in `--candidates`, whose row carries `epic` only for it, and in
   `--candidates --card <n>` for that card); `epic.sh pending` runs at most once per plan and never in `--settle-merge`,
@@ -166,6 +165,34 @@ no file here. The gate's residual bypasses and false positives are listed in the
   is kept at launch and compared at the end: a change drops the verdict (one `premise` event, no stamp, no move,
   no failure); a comment or note write is not a change. A checker's `Out of scope:` and `Bugs found:` lines file
   nothing. `tests/tick-plan-lib.sh` `setup_case` writes `premise_check.enabled: false` unless the case's extra YAML sets the key.
+- **Epic record** (`record_epic`, `CardDriver._do_record_epic`, role `architect`, mode `record`). The driver first
+  reads the pull request named by the row's `pr_url` (`gh pr view <n> --repo <host/owner/repo from the URL> --json
+  state,mergeCommit`): `CLOSED` runs `epic.sh record <epic> <n> <file>` with `{skipped: "pull request was closed
+  without merging", pr}` and starts no session; `OPEN`, any other state or a failed read writes nothing and ends with
+  one `epic` event (it is planned again). `MERGED` reads the epic (`epic.sh read`, keeping `design_rev`), makes
+  `worktree.sh epic <n>` (`<base>/<n>-epic_record`, the premise checkout's behaviour) and starts a session with no agent
+  file (`models.architect_record`, never escalated; the instructions are `defaults/epic-record-prompt.md`). Its inputs
+  (`_SECTIONS['architect']`, the paths first so no card or report text can stand in for them): the card number,
+  `Mode` record, `Design out`, `Checkout`, then the card, `Pull request` (`#<pr>, merged as <sha>`), `Role reports` (every
+  comment with `## Status` and a `VERIFIED:` line, oldest first, each under `From <author> at <time>:`), `Epic intent`
+  (`E<id>: <title>` then the intent), `Epic design` (`revision <n>` then the design), `Epic log` (`C<card>: <built>` then
+  `  - decision:`/`  - departure:` lines; `skipped`/`not recorded` entries), `Sibling cards` (the epic's other children in
+  Backlog or Ready with no `pr_url`, read with `board-read.sh`: `C<n> <state> <title>`, its Scope, its numbered
+  acceptance), the scripts dir and the config. `Design out` is `<log dir>/epic-record/<card>-<ms>.md`, outside the
+  checkout and the store, deleted when the action ends. The report is checked with `parse-report.sh --role
+  architect --mode record`; `_settle_epic` posts it, runs `epic.sh record <epic> <n> <file> --expect-rev <rev read at
+  launch>` (`{pr, merge_commit, built, decisions, departures, intent}`; `--design-file <design out>` when `design` is
+  `revised`), then for each `affects` number that the sibling list held and that `board-read.sh` still shows in Backlog or
+  Ready with no `pr_url` runs `premise.sh clear <m>` (event `E<id>: C<m> will be checked before it starts`); any other
+  number, or a sibling that started meanwhile, is one event and nothing else. Follow-up lines file nothing.
+  Failures count on the epic, never on the card: an empty reply, a twice-rejected report, a `revised` report with a
+  missing or empty design file, a non-zero `epic.sh record` (exit 4, a stale revision, included), a failed `worktree.sh
+  epic` or another `_Fail` (`_failed`, `_rejected_twice`) run `epic.sh fail <epic> <n>`; at a printed count of 3 the
+  driver runs `epic.sh record` with `{unrecorded: true, pr}`. It never writes the card's note, never moves the card,
+  `loop._count_exception` writes no `action_failures` for `record_epic` (only its event), and `loop._note_cancelled`
+  (a cancel) writes no `cancelled` note and makes no move back for it. A tripped role guard (the
+  session changed `.fleet-board.yml`) pauses the board with an `attention` event and no note write. The usage line is a
+  card line: `column` done, `action` record_epic, `role` architect.
 - **Follow-up drafts** (`premise_check.enabled`). `file-followups.sh` files every new card in Backlog (whatever `followups.status` says) with `--followup-file`, which `board-create.sh` and `adapters/local/create.sh` store as the card's `followup`: `{draft: pending|done|failed, kind: bug|out_of_scope, entry: <the parsed item>, from: <card number>}`, and posts neither "Filed in Backlog" comment. With the check off the card is filed as before and has no `followup` field. `board-read.sh` returns `followup` (a record of another shape reads as `null`) and `board-list.sh` rows carry `followup_draft`. `draft_followup` (`CardDriver._do_draft_followup`, role `checker`, mode `draft`) runs the check session with the entry, the filing card's number and a `#<n> <state> <title>` line for every other card, closed ones included. `_settle_draft` acts on the verdict: `duplicate` #n (must exist and not be the card; else a failed draft) and `fixed` move the card to Won't do with `Follow-up draft: duplicate of #<n>.` or `Follow-up draft: already fixed on the default branch.` plus the evidence; `drafted` runs `premise.sh apply-draft <n> <file>` (writes `## Why` and `## Scope`, replaces the acceptance, sets `followup.draft` done, no stamp), `card-lint.sh <n>` (via `c.soft`: exit 1 is a lint failure) and `premise.sh stamp <n> --by check --sha <head>`. The card goes to Ready only for `followup.kind: bug`, a repro result `failed`, a passing lint, `followups.auto_ready: bugs` (`none` keeps every draft in Backlog) and `State.take_auto_ready(followups.auto_ready_cap)` (default 5, counted per supervisor run and shown in the snapshot as `followups_auto_ready: {count, cap}`); else one comment `Drafted; left in Backlog: <reason>.` names the first reason. A draft that fails (`action_failures`) `review.max_rounds` times runs `premise.sh set-followup <n> failed` and comments `Follow-up draft failed after <count> attempts; left as filed. A person writes the criteria and moves it to Ready.`; the card is then not planned again.
 - **Declared Scope parsing.** `tick-plan.sh` reads a card's `## Scope` section for backticked
   spans and plain-text path tokens (no whitespace, holding a `/` or ending in an extension;
@@ -553,8 +580,8 @@ no file here. The gate's residual bypasses and false positives are listed in the
   planned head and requires literal `main_check.ok == true`. No role session merges, and nothing
   adds permission rules or `--dangerously-skip-permissions`. Worktree removal runs in
   `cleanup-done.sh`, by hand, outside any Claude session, and in the supervisor's driver for one checkout only:
-  the premise check's `<n>-premise_check` (`worktree.sh remove <n> <path>`, the path form, which leaves the
-  card's own worktree). It reads a done card's note only when
+  the premise check's `<n>-premise_check` and the epic record's `<n>-epic_record` (`worktree.sh remove <n> <path>`,
+  the path form, which leaves the card's own worktree). It reads a done card's note only when
   the worktrees base holds a `<n>-*` entry (a local prefilter), so its cost scales with the local
   dirs, not the Done column; keep any new per-card network call behind that prefilter.
 - `ROLE_ISOLATION: none` (decided Phase 5); nothing reads `FLEET_BOARD_ISOLATE`.

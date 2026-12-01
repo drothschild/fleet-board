@@ -52,6 +52,9 @@
 #       {"path":..,"head":<40-hex>}. The underscore is deliberate: a card's own worktree
 #       is <base>/<n>-<slug> and a slug is [a-z0-9-], so no title can name this one.
 #       Remove it with the path form of remove, which leaves the card's own worktree.
+#   worktree.sh epic <n>
+#       The same as premise, at <base>/<n>-epic_record: the checkout of an epic's record
+#       session for the merged card <n>. Prints {"path":..,"head":<40-hex>}.
 #   worktree.sh remove <n> [<worktree-path>]
 #       Removes <worktree-path>, which must be the card's own directory: a
 #       direct child of <base> named <n>-* (as given and after symlinks are
@@ -77,7 +80,7 @@ set -uo pipefail
 unset CDPATH # a relative cd must not follow CDPATH (it would also echo the path)
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/board-lib.sh"
 
-usage() { fb_die 2 "usage: worktree.sh create <n> <branch> <path> [<start-branch>] | review <n> <pr> [<stage> [--pass <i>]] [<base-branch>] | premise <n> | remove <n> [<worktree-path>]"; }
+usage() { fb_die 2 "usage: worktree.sh create <n> <branch> <path> [<start-branch>] | review <n> <pr> [<stage> [--pass <i>]] [<base-branch>] | premise <n> | epic <n> | remove <n> [<worktree-path>]"; }
 
 [ $# -ge 2 ] || usage
 CMD="$1"
@@ -112,7 +115,7 @@ case "$CMD" in
     [ "$WANT_PASS" = 0 ] || usage
     [ -z "$PASS" ] || [ -n "$STAGE" ] || fb_die 2 "--pass needs a stage name"
     [ "$PASS" != 1 ] || PASS="" ;;
-  premise) [ $# -eq 2 ] || usage ;;
+  premise|epic) [ $# -eq 2 ] || usage ;;
   remove) [ $# -eq 2 ] || [ $# -eq 3 ] || usage ;;
   *) usage ;;
 esac
@@ -315,8 +318,8 @@ case "$CMD" in
       '{path: $p, copy: (if $c == "null" then null else $c end), sha: $s, base: $b}'
     ;;
 
-  premise)
-    PV="$BASE/$N-premise_check"
+  premise|epic)
+    if [ "$CMD" = epic ]; then PV="$BASE/$N-epic_record"; else PV="$BASE/$N-premise_check"; fi
     g fetch -q origin >&2 || fb_die 1 "git fetch origin failed"
     if g rev-parse --verify --quiet "refs/remotes/origin/HEAD^{commit}" >/dev/null; then START=origin/HEAD
     elif g rev-parse --verify --quiet "refs/remotes/origin/main^{commit}" >/dev/null; then START=origin/main
@@ -327,7 +330,7 @@ case "$CMD" in
       is_our_worktree "$PV" || fb_die 1 "$PV exists and is not a worktree of this repository"
       git -C "$PV" checkout -q --force --detach "$SHA" >&2 || fb_die 1 "cannot check out $SHA in $PV"
     else
-      g worktree add -q --detach "$PV" "$SHA" >&2 || fb_die 1 "cannot add the premise worktree $PV"
+      g worktree add -q --detach "$PV" "$SHA" >&2 || fb_die 1 "cannot add the $CMD worktree $PV"
       run_setup "$PV"
     fi
     jq -nc --arg p "$PV" --arg s "$SHA" '{path: $p, head: $s}'

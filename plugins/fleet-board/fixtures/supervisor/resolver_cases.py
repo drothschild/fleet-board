@@ -76,6 +76,16 @@ def test_check_premise_runs_a_claude_session_with_no_agent_on_models_checker():
     assert resolver.provider_for(cfg, cand('check_premise')) == 'claude'
 
 
+def test_record_epic_runs_a_claude_session_with_no_agent_on_models_architect_record():
+    d = resolver.resolve(STRING_CFG, cand('record_epic'))
+    assert d == Dispatch('claude', None, 'claude', 'sonnet', False), d
+    cfg = {'models': dict(STRING_CFG['models'], architect_record='opus', checker='haiku')}
+    assert resolver.resolve(cfg, cand('record_epic')) == Dispatch('claude', None, 'claude', 'opus', False)
+    assert resolver.provider_for(cfg, cand('record_epic')) == 'claude'
+    # an escalated row never escalates the record session
+    assert resolver.resolve(cfg, cand('record_epic', escalated=True)).escalated is False
+
+
 def test_escalated_round_uses_the_escalation_model():
     models = {'implementor': 'opus', 'reviewer': 'opus', 'fixer': 'opus'}
     d = resolver.resolve(STRING_CFG, cand('fix', models, escalated=True))

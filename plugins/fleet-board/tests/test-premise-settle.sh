@@ -104,6 +104,15 @@ settle "$REPO" approve "$N2" >/dev/null 2>&1
 eq "approve a body with no Scope: exit 0" "$?" 0
 eq "approve a body with no Scope: gains the section" "$(jq -r '.body | contains("## Scope") and contains("src/new.js") and contains("no scope here")' "$(cardf "$REPO" "$N2")")" true
 
+# a card an epic's record marked for a recheck: the approved stamp removes the mark
+NR="$(mkcard "$REPO" "flagged" blocked)"
+jq '.premise = null | .premise_recheck = true' "$(cardf "$REPO" "$NR")" > "$WORK/t" && mv "$WORK/t" "$(cardf "$REPO" "$NR")"
+settle "$REPO" propose "$NR" "$REWRITE" >/dev/null 2>&1
+settle "$REPO" approve "$NR" >/dev/null 2>&1
+eq "approve of a flagged card: exit 0" "$?" 0
+eq "approve of a flagged card: stamp by approve" "$(jq -r .premise.by "$(cardf "$REPO" "$NR")")" approve
+eq "approve of a flagged card: premise_recheck removed" "$(jq -r 'has("premise_recheck")' "$(cardf "$REPO" "$NR")")" false
+
 echo "Test: approve refusals"
 snap() { jq -S 'del(.updated_at)' "$(cardf "$REPO" "$1")"; }
 N3="$(mkcard "$REPO" "ready card" ready)"

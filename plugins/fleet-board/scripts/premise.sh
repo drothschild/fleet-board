@@ -8,6 +8,7 @@
 #   premise.sh add-dep <n> <m>
 #   premise.sh apply-draft <n> <json-file>
 #   premise.sh set-followup <n> pending|done|failed
+#   premise.sh clear <n>
 #
 # stamp writes the card's premise {sha, at, by}; the sha is --sha, else the local
 # head of the default branch. show prints the stored premise, or null when it is
@@ -28,13 +29,18 @@
 # followup.draft to the value given. Neither writes the stamp. A file that is not that shape, an
 # unknown value, or a card with no followup record exits 2.
 #
+# clear sets the card's premise to null and premise_recheck to true: an epic's record found that a
+# sibling's decisions changed under it, so a person's move or edit does not re-stamp it and the
+# premise check runs before it starts. Every stamp write (stamp, the local adapter's move and edit
+# stamps once the mark is gone, premise-settle.sh approve) removes premise_recheck.
+#
 # Exit codes: 0 done, 1 moved: the card cannot be read, 2 usage, 3 the card (or the default
 # head) cannot be read.
 set -uo pipefail
 unset CDPATH
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/board-lib.sh"
 
-USAGE="usage: premise.sh stamp <n> --by <by> [--sha <40-hex>] | premise.sh show <n> | premise.sh moved <n> | premise.sh add-dep <n> <m> | premise.sh apply-draft <n> <json-file> | premise.sh set-followup <n> <pending|done|failed>"
+USAGE="usage: premise.sh stamp <n> --by <by> [--sha <40-hex>] | premise.sh show <n> | premise.sh moved <n> | premise.sh add-dep <n> <m> | premise.sh apply-draft <n> <json-file> | premise.sh set-followup <n> <pending|done|failed> | premise.sh clear <n>"
 [ $# -ge 2 ] || fb_die 2 "$USAGE"
 VERB="$1"; N="$2"; shift 2
 fb_valid_number "$N" || fb_die 2 "card number must be numeric, got: $N"
@@ -81,7 +87,7 @@ case "$VERB" in
       *) fb_die 2 "followup draft must be pending, done or failed, got: $1" ;;
     esac
     ;;
-  show|moved) [ $# -eq 0 ] || fb_die 2 "$USAGE" ;;
+  show|moved|clear) [ $# -eq 0 ] || fb_die 2 "$USAGE" ;;
   *) fb_die 2 "$USAGE" ;;
 esac
 
@@ -116,6 +122,17 @@ if [ "$VERB" = apply-draft ] || [ "$VERB" = set-followup ]; then
       | .acceptance = $d[0].acceptance
       | .followup.draft = "done"' <<<"$CARD" > "$TMP" || fb_die 1 "cannot update card #$N"
   fi
+  fl_write_card "$N" "$TMP" || exit 1
+  exit 0
+fi
+
+if [ "$VERB" = clear ]; then
+  [ -f "$(fl_card_file "$N")" ] || fb_die 3 "card #$N not found in $(fl_cards_dir)"
+  fb_lock "$N"
+  TMP="$(mktemp)" || fb_die 1 "cannot create a temporary file"
+  trap 'rm -f "$TMP"; fb_lock_release "$FB_LOCK"' EXIT
+  CARD="$(fl_read_card "$N")" || exit 3
+  jq '.premise = null | .premise_recheck = true' <<<"$CARD" > "$TMP" || fb_die 1 "cannot update card #$N"
   fl_write_card "$N" "$TMP" || exit 1
   exit 0
 fi
@@ -171,5 +188,5 @@ fb_lock "$N"
 TMP="$(mktemp)" || fb_die 1 "cannot create a temporary file"
 trap 'rm -f "$TMP"; fb_lock_release "$FB_LOCK"' EXIT
 CARD="$(fl_read_card "$N")" || exit 3
-jq --argjson p "$(fl_premise_json "$BY" "$SHA")" '.premise = $p' <<<"$CARD" > "$TMP" || fb_die 1 "cannot update card #$N"
+jq --argjson p "$(fl_premise_json "$BY" "$SHA")" '.premise = $p | del(.premise_recheck)' <<<"$CARD" > "$TMP" || fb_die 1 "cannot update card #$N"
 fl_write_card "$N" "$TMP" || exit 1
