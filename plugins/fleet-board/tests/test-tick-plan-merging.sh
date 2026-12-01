@@ -286,13 +286,14 @@ assert_jq "epic-off: no row for 7" '[.cards[] | select(.number == 7)]' '[]'
 # epic_spy: a bash on PATH that counts each `epic.sh pending` the planner runs (plain `bash` in
 # tick-plan.sh resolves through PATH), so a skipped call is seen even where its output is the same
 epic_spy() {
+  if [ -n "$TP_ONLY" ] && tp_skip; then return 0; fi
   local real; real="$(PATH="$ORIG_PATH" command -v bash)"
   : > "$FAKE_GH_DIR/pending-calls"
   printf '#!%s\ncase "$1" in */epic.sh) [ "$2" = pending ] && echo x >> "%s/pending-calls" ;; esac\nexec "%s" "$@"\n' \
     "$real" "$FAKE_GH_DIR" "$real" > "$BIN/bash"
   chmod +x "$BIN/bash"
 }
-pending_calls() { wc -l < "$FAKE_GH_DIR/pending-calls" | tr -d ' '; }
+pending_calls() { [ -e "$FAKE_GH_DIR/pending-calls" ] || return 0; wc -l < "$FAKE_GH_DIR/pending-calls" | tr -d ' '; }
 setup_case ready-start "$EPICS_ON"; epic_spy; run_check "$SCRIPT"
 assert_jq "epic-no-dir: no record_epic row" '[.cards[] | select(.action == "record_epic")]' '[]'
 assert_jq "epic-no-dir: no warning" '[.warnings[] | select(test("epic"))]' '[]'
