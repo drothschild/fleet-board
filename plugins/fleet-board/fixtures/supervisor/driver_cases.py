@@ -3512,7 +3512,8 @@ def test_a_card_without_an_epic_has_no_epic_section(base):
 
 def test_an_unreadable_epic_gives_no_section_and_one_event(base):
     for name, read in (('absent', fail_with('epic E9 does not exist', 3)), ('no-revision', ok('{"id": 9}\n')),
-                       ('bool-revision', ok('{"id": 9, "design_rev": true}\n'))):
+                       ('bool-revision', ok('{"id": 9, "design_rev": true}\n')),
+                       ('failed-with-a-view', fail_with('', 1)._replace(stdout=json.dumps(EPIC_VIEW)))):
         sub = Path(base) / name
         sub.mkdir()
         b = board_for(sub)

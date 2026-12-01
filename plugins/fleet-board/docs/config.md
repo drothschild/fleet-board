@@ -72,7 +72,7 @@ The paid scenario `behavioral-role.sh implementor-codex` (with `SANDBOX_REPO`, a
 
 `scripts/implementor-run.sh [--epic-file <file>] <card> <worktree> <branch> [<model>]`, run from the card's repo checkout, does one provider implementor run, on `<model>` in place of `implementor.model` when given. With `--epic-file` (the supervisor passes it for a child of an epic) the file's text is the prompt's last section, `## Epic`; a file that does not exist exits 2. The supervisor runs it; a person or a script can too.
 
-It builds one prompt from `providers/implementor-prompt.md`: the spec text of `agents/implementor.md`, then the card, its acceptance items, the worktree path, the branch, the config JSON, the manager note, the open cards, and the project rules (`implementor.persona` file text, then `implementor.persona_append`). The prompt also names the scripts directory and the report file.
+It builds one prompt from `providers/implementor-prompt.md`: the spec text of `agents/implementor.md`, then the card, its acceptance items, the worktree path, the branch, the config JSON, the manager note, the open cards, the project rules (`implementor.persona` file text, then `implementor.persona_append`) and, with `--epic-file`, the epic. The prompt also names the scripts directory and the report file.
 
 The provider's `implement_command` runs in the worktree behind the [provider guard](gates.md), with the prompt on stdin, `TMPDIR` set to the run's temp directory, and these placeholders replaced: `{model}`, `{dir}` (the worktree), `{tmp}` (the temp directory), `{gitdir}` (the worktree's git directory) and `{gitcommon}` (the repository's git directory). A command must not quote a placeholder other than `{model}`; the runner quotes the paths.
 
