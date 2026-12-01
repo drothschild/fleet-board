@@ -838,7 +838,23 @@ def test_record_epic_is_a_classified_action():
     assert [x['number'] for x in result['admitted']] == [7] and not result['attention'], result
 
 
+def test_one_record_epic_per_epic_is_admitted_from_the_scripts_provider():
+    # the provider the resolver gives these rows today: a free row is never in `occupied`
+    rows = [dict(_record(7, 1), provider='scripts'), dict(_record(8, 1), provider='scripts')]
+    result = Scheduler(clock=lambda: 0).admit(rows, limits=LIMITS)
+    assert [x['number'] for x in result['admitted']] == [7], result
+    assert result['waits'] == [{'number': 8, 'reason': 'E1 is recording C7'}], result['waits']
+
+
+def test_record_epic_rows_without_an_epic_are_not_held_by_each_other():
+    rows = [dict(_record(7, 1), epic=None), dict(_record(8, 1), epic=None)]
+    result = Scheduler(clock=lambda: 0).admit(rows, limits=LIMITS)
+    assert [x['number'] for x in result['admitted']] == [7, 8], result
+
+
 if __name__ == '__main__':
+    test_one_record_epic_per_epic_is_admitted_from_the_scripts_provider()
+    test_record_epic_rows_without_an_epic_are_not_held_by_each_other()
     test_one_record_epic_per_epic_is_admitted()
     test_record_epic_waits_for_a_running_one()
     test_record_epics_of_two_epics_run_together()

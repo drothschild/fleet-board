@@ -283,9 +283,22 @@ EPIC_RECORDED=1 epic_case "$EPICS_ON"; run_check "$SCRIPT"
 assert_jq "epic-recorded: no row for 7" '[.cards[] | select(.number == 7)]' '[]'
 epic_case; run_check "$SCRIPT"
 assert_jq "epic-off: no row for 7" '[.cards[] | select(.number == 7)]' '[]'
-setup_case ready-start "$EPICS_ON"; run_check "$SCRIPT"
+# epic_spy: a bash on PATH that counts each `epic.sh pending` the planner runs (plain `bash` in
+# tick-plan.sh resolves through PATH), so a skipped call is seen even where its output is the same
+epic_spy() {
+  local real; real="$(PATH="$ORIG_PATH" command -v bash)"
+  : > "$FAKE_GH_DIR/pending-calls"
+  printf '#!%s\ncase "$1" in */epic.sh) [ "$2" = pending ] && echo x >> "%s/pending-calls" ;; esac\nexec "%s" "$@"\n' \
+    "$real" "$FAKE_GH_DIR" "$real" > "$BIN/bash"
+  chmod +x "$BIN/bash"
+}
+pending_calls() { wc -l < "$FAKE_GH_DIR/pending-calls" | tr -d ' '; }
+setup_case ready-start "$EPICS_ON"; epic_spy; run_check "$SCRIPT"
 assert_jq "epic-no-dir: no record_epic row" '[.cards[] | select(.action == "record_epic")]' '[]'
 assert_jq "epic-no-dir: no warning" '[.warnings[] | select(test("epic"))]' '[]'
+assert_eq "epic-no-dir: epic.sh pending is not run" "$(pending_calls)" "0"
+EPIC_TWO=1 epic_case "$EPICS_ON"; epic_spy; run_check "$SCRIPT"
+assert_eq "epic-once: epic.sh pending runs once per plan" "$(pending_calls)" "1"
 epic_case "$EPICS_ON"; run_check "$SCRIPT"
 BASE_CARDS="$(jqc '[.cards[] | select(.number != 7)]')"
 chmod 000 "$REPO/.fleet-board/epics"; run_check "$SCRIPT"; chmod 755 "$REPO/.fleet-board/epics"
