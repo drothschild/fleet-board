@@ -118,7 +118,7 @@ _RESET = {'action_failures': 0, 'last_action_error': None}
 _REVIEW_LOOP = 'review loop:'   # the planner's reason prefix for a block at an unchanged head (tick-plan.sh)
 CHECK_INSTRUCTIONS = Path(__file__).resolve().parent / 'defaults' / 'premise-check-prompt.md'
 RECORD_INSTRUCTIONS = Path(__file__).resolve().parent / 'defaults' / 'epic-record-prompt.md'
-_PR_URL = re.compile(r'^https?://[^/\s]+/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pull/([1-9][0-9]{0,9})/?$')
+_PR_URL = re.compile(r'^https?://([A-Za-z0-9.-]+(?::[0-9]+)?/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pull/([1-9][0-9]{0,9})/?$')
 _RECORD_STATES = ('backlog', 'ready')   # the siblings a record may mark for a recheck: not started, no pull request
 _UNRECORDED_AFTER = 3   # record failures of one card before the epic logs it as unrecorded
 _CHECK_FAILED = 'premise check failed: %s; move the card to Ready to start it without a check'
@@ -543,8 +543,9 @@ _SECTIONS = {
                 'checkout', 'scripts', 'instructions', 'working_rules', 'config'),
     'merger': ('number', 'title', 'pr', 'mode', 'pr_head', 'merge_commit', 'refusal', 'persona', 'persona_hash', 'config',
                'scripts'),
-    'architect': ('number', 'title', 'body', 'acceptance', 'mode', 'pull_request', 'reports', 'epic_intent', 'epic_design',
-                  'epic_log', 'siblings', 'design_out', 'checkout', 'scripts', 'instructions', 'config'),
+    # the paths first: the card, the reports and the design are Markdown that may hold any `## ` heading
+    'architect': ('number', 'mode', 'design_out', 'checkout', 'title', 'body', 'acceptance', 'pull_request', 'reports',
+                  'epic_intent', 'epic_design', 'epic_log', 'siblings', 'scripts', 'instructions', 'config'),
 }
 _LABELS = {
     'number': 'Card number', 'title': 'Card title', 'body': 'Card body', 'acceptance': 'Acceptance',
@@ -1152,7 +1153,16 @@ class CardDriver:
         self.state.event('epic', card=c.n, message='E%d: C%d recorded%s' % (
             run.epic, c.n, ' (design revision %d)' % (run.rev + 1) if revised else ''))
         for m in parsed.get('affects') or []:
-            if m not in run.siblings:
+            try:   # the record is written: a failed read leaves this sibling alone, never fails the record
+                now = self._premise_card(c, m) if m in run.siblings else None
+            except _Fail as exc:
+                c.warn('could not read C%d to mark it for a recheck: %s' % (m, exc))
+                continue
+            if now is not None and (now.get('state') not in _RECORD_STATES or now.get('pr_url')):
+                self.state.event('epic', card=c.n, message='E%d: C%d started while the record ran; its premise is '
+                                                           'left alone' % (run.epic, m))
+                continue
+            if m not in run.siblings or now is None:
                 self.state.event('epic', card=c.n, message='E%d: C%d is not a sibling that has not started; its '
                                                            'premise is left alone' % (run.epic, m))
                 continue

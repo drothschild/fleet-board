@@ -502,6 +502,8 @@ class Supervisor:
         card, column = action.card, action.column
         if not self.state.actions_for(card):   # a reviewer of the card that still runs keeps its marker
             markers.clear(action.marker, action.pgid)
+        if action.action == 'record_epic':
+            return   # a record never writes the Done card's note and never moves it; it is planned again
         try:
             with tempfile.TemporaryDirectory(prefix='fleet-cancel-') as tmp:
                 path = Path(tmp) / 'patch.json'
