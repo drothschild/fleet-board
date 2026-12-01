@@ -109,7 +109,8 @@ no file here. The gate's residual bypasses and false positives are listed in the
   single jq decision table (start, continue_implementor, start_review, review, fix,
   mark_ready, merge, verify_main, finish, after_merge, merge_refusal, rerun_checks, checks_failed, to_human_qa, file_pending, block, unblock,
   skip, skip_no_acceptance, skip_card_lint, wait, advance_stage, review_stage, check_premise, draft_followup, record_epic).
-  With `epics.record` (default false; `models.architect_record`, default sonnet) and `<board.dir>/epics` present, each
+  With `epics.record` (default false, and keep it so until the driver runs `record_epic`: `driver.begin` refuses the
+  action, so each pass adds to the Done card's `action_failures`; `models.architect_record`, default sonnet) and `<board.dir>/epics` present, each
   card `epic.sh pending` lists gets one more row after the table: `record_epic`, reason `merged child of E<id> is not
   recorded`, `state: done`, `epic: <id>` (also in `--candidates`, whose row carries `epic` only for it, and in
   `--candidates --card <n>` for that card); `epic.sh pending` runs at most once per plan and never in `--settle-merge`,
