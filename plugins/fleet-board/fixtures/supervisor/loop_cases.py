@@ -625,6 +625,24 @@ class Failures(LoopCase):
         self.sup._count_exception(12, 'start', TypeError('start broke'))
         self.assertEqual(self.b.note().get('action_failures'), 1, 'any other action still counts')
 
+    def test_a_cancelled_record_epic_neither_notes_nor_moves_the_card(self):
+        from supervisor.state import Action
+        calls = []
+        real = self.sup.run_script
+
+        def spy(root, name, *args, **kw):
+            calls.append((name,) + tuple(str(a) for a in args))
+            return real(root, name, *args, **kw)
+
+        self.sup.run_script = spy
+        self.sup._note_cancelled(Action(card=12, action='record_epic', column='done', role='architect',
+                                        provider='claude', paths=[], started_at=0.0, started_mono=0.0, epic=1))
+        self.assertEqual(calls, [], 'a record never writes the Done card')
+        self.assertIsNone(self.b.note().get('cancelled'))
+        self.sup._note_cancelled(Action(card=12, action='start', column='ready', role='implementor',
+                                        provider='claude', paths=[], started_at=0.0, started_mono=0.0))
+        self.assertEqual(self.b.note()['cancelled']['action'], 'start', 'any other action is still noted')
+
     def test_the_signal_handler_never_touches_the_wake_event(self):
         self.sup._wake = mock.Mock()
         self.sup.on_signal(signal.SIGTERM)

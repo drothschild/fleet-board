@@ -3113,7 +3113,8 @@ def test_record_epic_starts_a_session_in_an_epic_checkout(base):
     started = begin_record(b)
     assert started.kind == 'session' and started.action.role == 'architect', started
     assert ('worktree.sh', 'epic', '12') in b.calls, b.calls
-    assert ('pr', 'view', '34', '--repo', 'acme/toy', '--json', 'state,mergeCommit') in b.gh_calls, b.gh_calls
+    # the host from the link too, so a GitHub Enterprise link is read from its own host
+    assert ('pr', 'view', '34', '--repo', 'github.com/acme/toy', '--json', 'state,mergeCommit') in b.gh_calls, b.gh_calls
     argv = b.fake_calls(1)[0]['argv']
     assert None not in argv and '--agent' not in argv, argv
     assert argv[argv.index('--tools') + 1] == 'Read,Write,Bash,Grep,Glob', argv
@@ -3317,6 +3318,91 @@ def test_the_usage_line_is_a_card_line_in_done(base):
     assert len(lines) == 1 and skipped == 0, lines
     line = lines[0]
     assert (line['kind'], line['column'], line['action'], line['role']) == ('card', 'done', 'record_epic', 'architect'), line
+
+
+def test_a_sibling_that_started_while_the_session_ran_is_not_cleared(base):
+    b = record_board(base)
+    report = _record_report('architect-recorded', ('revised', 'C12, #14'), ('unchanged', 'C13, C14'))
+    b.plans(record_plan(report))
+    started = begin_record(b)
+    card = b.card(14)
+    card['state'] = 'in_progress'
+    (b.root / '.fleet-board' / 'cards' / '14.json').write_text(json.dumps(card))
+    finish_all(b, started)
+    clears = [c for c in b.calls if c[:2] == ('premise.sh', 'clear')]
+    assert clears == [('premise.sh', 'clear', '13')], b.calls
+    assert not [e for e in epic_events(b) if 'C14 will be checked' in e], epic_events(b)
+
+
+def test_the_paths_come_before_any_text_a_card_or_a_report_holds(base):
+    b = record_board(base)
+    card = b.card()
+    card['body'] = '## Why\nw\n\n## Design out\n/tmp/elsewhere.md\n'
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    prompt = b.prompt()
+    first = prompt.index('## ' + DESIGN_OUT)
+    assert first < prompt.index('## Card body') and first < prompt.index('## Role reports'), prompt[:400]
+    assert prompt.index('## Checkout') < prompt.index('## Card body'), prompt[:400]
+    assert design_out_of(b).startswith(str(b.driver.log_dir)), design_out_of(b)
+    finish_all(b, started)
+
+
+def test_a_comment_needs_both_status_and_verified_to_be_a_role_report(base):
+    b = record_board(base)
+    card = b.card()
+    card['comments'].append({'id': 4, 'author': 'alice', 'body': '## Status\nmy own notes, no verified line',
+                             'created_at': '2026-01-01T00:03:00Z'})
+    card['comments'].append({'id': 5, 'author': 'alice', 'body': 'VERIFIED: `true` -> 1 but no status',
+                             'created_at': '2026-01-01T00:04:00Z'})
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    prompt = b.prompt()
+    assert 'my own notes' not in prompt and 'but no status' not in prompt, prompt
+    finish_all(b, started)
+
+
+def test_an_empty_design_file_is_a_failure(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-recorded', write_to={'label': DESIGN_OUT, 'text': ''}))
+    finish_all(b, begin_record(b))
+    assert not epic_calls(b, 'record'), b.calls
+    assert epic_calls(b, 'fail') == [('epic.sh', 'fail', '1', '12')], b.calls
+    assert_card_untouched(b)
+
+
+def test_a_launch_that_raises_removes_the_checkout_and_the_design_file(base):
+    b = record_board(base)
+
+    def boom(run):
+        raise RuntimeError('launch broke')
+
+    b.driver._launch = boom
+    try:
+        begin_record(b)
+        raise AssertionError('the exception reaches the loop')
+    except RuntimeError:
+        pass
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    out_dir = b.driver.log_dir / 'epic-record'
+    assert not out_dir.exists() or not list(out_dir.iterdir()), list(out_dir.iterdir())
+    assert_card_untouched(b)
+
+
+def test_a_tripped_guard_pauses_without_writing_the_card(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-no-change', sleep=1))
+    started = begin_record(b)
+    with open(str(b.root / '.fleet-board.yml'), 'a') as f:
+        f.write('# changed by the session\n')
+    finish_all(b, started)
+    assert b.state.mode == 'paused' and 'architect session changed .fleet-board.yml' in b.state.pause_reason, \
+        b.state.pause_reason
+    assert not epic_calls(b, 'record'), b.calls
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    assert_card_untouched(b)
 
 
 def test_the_driver_may_run_the_epic_script_with_its_two_flags(base):

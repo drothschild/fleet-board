@@ -329,6 +329,12 @@ eq "a person's move of a flagged card into Ready: flag kept" "$(rc "$N")" true
 inrepo "$REPO" bash "$SCRIPTS/premise.sh" stamp "$N" --by check >/dev/null 2>&1
 eq "a check's stamp of a flagged card: by check" "$(pj "$REPO" "$N" .by)" '"check"'
 eq "a check's stamp of a flagged card: flag removed" "$(rc "$N")" '"absent"'
+N="$(mkcard "$REPO" "flagged and blocked")"; seed "$REPO" "$N" create
+inrepo "$REPO" bash "$SCRIPTS/premise.sh" clear "$N" >/dev/null 2>&1
+inrepo "$REPO" bash "$SCRIPTS/board-move.sh" "$N" blocked >/dev/null 2>&1
+inrepo "$REPO" bash "$SCRIPTS/board-move.sh" "$N" ready >/dev/null 2>&1
+eq "a person's move of a flagged card from Blocked into Ready: stamped by move" "$(pj "$REPO" "$N" .by)" '"move"'
+eq "a person's move of a flagged card from Blocked into Ready: flag removed" "$(rc "$N")" '"absent"'
 N="$(mkcard "$REPO" "flag false")"; seed "$REPO" "$N" create
 f="$REPO/.fleet-board/cards/$N.json"
 jq '.premise_recheck = false' "$f" > "$f.t" && mv "$f.t" "$f"
