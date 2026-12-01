@@ -616,6 +616,15 @@ class Failures(LoopCase):
         self.until(lambda: self.b.note().get('action_failures') == 1, what='the exception to be counted')
         self.assertEqual(self.b.note()['last_action_error'], 'TypeError: begin broke')
 
+    def test_an_exception_of_a_record_epic_never_counts_on_the_card(self):
+        # a Done card's action_failures limit would move it to Blocked: a record counts on its epic only
+        self.sup._count_exception(12, 'record_epic', TypeError('record broke'))
+        self.assertFalse(self.b.note().get('action_failures'))
+        failed = [e for e in self.b.state.events if e['type'] == 'action_failed']
+        self.assertEqual([e['payload'].get('action') for e in failed], ['record_epic'])
+        self.sup._count_exception(12, 'start', TypeError('start broke'))
+        self.assertEqual(self.b.note().get('action_failures'), 1, 'any other action still counts')
+
     def test_the_signal_handler_never_touches_the_wake_event(self):
         self.sup._wake = mock.Mock()
         self.sup.on_signal(signal.SIGTERM)

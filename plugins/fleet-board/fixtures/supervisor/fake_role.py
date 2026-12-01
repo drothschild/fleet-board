@@ -13,7 +13,8 @@ default.json, then {}:
    "usage": {"input_tokens": ..} | null, "exit": 0, "is_error": false, "subtype": "success",
    "stderr": "", "sleep": 0, "ignore_term": false, "spawn_child": false, "post": true,
    "no_result": false, "permission_mode": "<overrides the init event's permissionMode>",
-   "pre_events": [<stream-json events printed before init>], "no_init": false, "child_ignore_term": false}
+   "pre_events": [<stream-json events printed before init>], "no_init": false, "child_ignore_term": false,
+   "write_to": {"label": "<prompt section label>", "text": "<written to the path that section holds>"}}
 
 It prints a stream-json init event, then (when `post`) runs `parse-report.sh --role <role> <file>` and, only if
 that exits 0, `board-comment.sh <N> <file>` as a real role would, appends one record
@@ -88,6 +89,14 @@ def main():
               'permissionMode': mode})
 
     text = report_text(plan.get('report', ''))
+    # write_to: {"label": "<prompt section label>", "text": "..."} writes the text to the path that the prompt's
+    # `## <label>` section names (the record session's revised design)
+    write = plan.get('write_to')
+    if isinstance(write, dict):
+        lines = (arg_after('-p') or '').splitlines()
+        head = '## ' + write['label']
+        if head in lines and lines.index(head) + 1 < len(lines):
+            Path(lines[lines.index(head) + 1].strip()).write_text(write.get('text', ''))
     parse_rc = comment_rc = None
     if plan.get('post', True):
         with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False) as f:
