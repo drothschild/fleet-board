@@ -150,6 +150,21 @@ check "{tmp} is the provider's TMPDIR" test "$(sed -n 3p "$FAKE/args")" = "$(cat
 check "{gitdir} is the worktree's git directory" test "$(sed -n 4p "$FAKE/args")" = "$REPO/.git/worktrees/12"
 check "{gitcommon} is the repository's git directory" test "$(sed -n 5p "$FAKE/args")" = "$REPO/.git"
 
+# --- the epic of a child card --------------------------------------------------------------------
+setup
+printf 'E1: Calculator\n\n### Intent\nA calculator.\n' > "$TMP/epic"
+rc=0
+(cd "$REPO" && bash "$RUNNER" --epic-file "$TMP/epic" 12 "$WT" "$BRANCH") > "$TMP/out" 2> "$TMP/err" < /dev/null || rc=$?
+check "--epic-file: exits 0 and posts the report" test "$rc" = 0 -a "$(comments)" = 1
+check "--epic-file: the prompt has an Epic section" grep -Fxq '## Epic' "$FAKE/prompt.1"
+check "--epic-file: the section holds the file" grep -Fxq 'E1: Calculator' "$FAKE/prompt.1"
+check "--epic-file: the Epic section is the prompt's last" test "$(grep -E '^## ' "$FAKE/prompt.1" | tail -n 1)" = '## Epic'
+setup
+rc=0
+(cd "$REPO" && bash "$RUNNER" --epic-file "$TMP/no-such-epic" 12 "$WT" "$BRANCH") > "$TMP/out" 2> "$TMP/err" < /dev/null || rc=$?
+check "--epic-file naming no file exits 2" test "$rc" = 2
+check "--epic-file naming no file: nothing is run" attempts 0
+
 # --- a rejected report ---------------------------------------------------------------------------
 setup
 printf 'cp "$FAKE/bad" "$REPORT"; echo finished\n' > "$FAKE/actions.1"
