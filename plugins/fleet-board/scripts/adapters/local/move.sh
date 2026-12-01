@@ -28,7 +28,7 @@ trap 'rm -f "$TMP"; fb_lock_release "$FB_LOCK"' EXIT
 # starts a card without a check, after a check that failed.
 PREM=null
 if [ "$TARGET" = ready ] && [ "${FLEET_BOARD_ACTOR:-}" != supervisor ] \
-    && { [ "$FROM" != backlog ] || [ "$(jq -r '.premise_recheck == true' <<<"$CARD")" != true ]; }; then
+    && { { [ "$FROM" != backlog ] && fb_valid_state "$FROM"; } || [ "$(jq -r '.premise_recheck == true' <<<"$CARD")" != true ]; }; then
   PREM="$(fl_premise_json move)"
 fi
 # Out of Blocked by a person: an open premise proposal is rejected (the supervisor's own move keeps it)
