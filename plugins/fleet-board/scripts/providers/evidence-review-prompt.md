@@ -28,7 +28,7 @@ Configuration:
 
 Card data:
 {{CARD}}
-
+{{EPIC}}
 Previous Critical and Important findings:
 {{FINDINGS}}
 

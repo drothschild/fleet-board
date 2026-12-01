@@ -193,6 +193,17 @@ no file here. The gate's residual bypasses and false positives are listed in the
   (a cancel) writes no `cancelled` note and makes no move back for it. A tripped role guard (the
   session changed `.fleet-board.yml`) pauses the board with an `attention` event and no note write. The usage line is a
   card line: `column` done, `action` record_epic, `role` architect.
+- **The Epic section** (`CardDriver._epic_text`). For a card whose `epic` (from `board-read.sh`) is set, every
+  implementor, reviewer, fixer and checker dispatch runs `epic.sh read <id>` once and adds the input `epic`, label `Epic`,
+  as the last section of `_SECTIONS` for those four roles (the intent and design are Markdown that may hold any heading):
+  `E<id>: <title>`, `### Intent` and the intent, `### Design (revision <n>)` and the design; for the checker (modes
+  `check` and `draft`) also `### As-built log` in the `_epic_log_text` form. A provider implementor and a provider
+  evidence reviewer get the same text as a file: the driver puts `--epic-file <file>` first in the script's arguments,
+  and `implementor-run.sh` adds it as the prompt's last section `## Epic`, `evidence-review.sh` after the card as
+  `Epic of this card:`. A stage reviewer (agent or provider) and the merger get no epic. A card with no epic makes no
+  `epic.sh` call and has no section. A read that fails (non-zero exit, a timeout, or no integer `design_rev`) gives no
+  section and one `epic` event `E<id> could not be read for C<n>`; the action goes on. No file under `agents/` mentions
+  the section; whether a role acts on it is checked only by a paid behavioral run.
 - **Follow-up drafts** (`premise_check.enabled`). `file-followups.sh` files every new card in Backlog (whatever `followups.status` says) with `--followup-file`, which `board-create.sh` and `adapters/local/create.sh` store as the card's `followup`: `{draft: pending|done|failed, kind: bug|out_of_scope, entry: <the parsed item>, from: <card number>}`, and posts neither "Filed in Backlog" comment. With the check off the card is filed as before and has no `followup` field. `board-read.sh` returns `followup` (a record of another shape reads as `null`) and `board-list.sh` rows carry `followup_draft`. `draft_followup` (`CardDriver._do_draft_followup`, role `checker`, mode `draft`) runs the check session with the entry, the filing card's number and a `#<n> <state> <title>` line for every other card, closed ones included. `_settle_draft` acts on the verdict: `duplicate` #n (must exist and not be the card; else a failed draft) and `fixed` move the card to Won't do with `Follow-up draft: duplicate of #<n>.` or `Follow-up draft: already fixed on the default branch.` plus the evidence; `drafted` runs `premise.sh apply-draft <n> <file>` (writes `## Why` and `## Scope`, replaces the acceptance, sets `followup.draft` done, no stamp), `card-lint.sh <n>` (via `c.soft`: exit 1 is a lint failure) and `premise.sh stamp <n> --by check --sha <head>`. The card goes to Ready only for `followup.kind: bug`, a repro result `failed`, a passing lint, `followups.auto_ready: bugs` (`none` keeps every draft in Backlog) and `State.take_auto_ready(followups.auto_ready_cap)` (default 5, counted per supervisor run and shown in the snapshot as `followups_auto_ready: {count, cap}`); else one comment `Drafted; left in Backlog: <reason>.` names the first reason. A draft that fails (`action_failures`) `review.max_rounds` times runs `premise.sh set-followup <n> failed` and comments `Follow-up draft failed after <count> attempts; left as filed. A person writes the criteria and moves it to Ready.`; the card is then not planned again.
 - **Declared Scope parsing.** `tick-plan.sh` reads a card's `## Scope` section for backticked
   spans and plain-text path tokens (no whitespace, holding a `/` or ending in an extension;
@@ -395,7 +406,7 @@ no file here. The gate's residual bypasses and false positives are listed in the
   `.fleet-board.yml`, files under `.fleet-board/` other than board runtime data, the card state, origin's branch heads and files
   changed in the root outside the worktree; a difference is exit 3 with that JSON (`start.sh` posts the comment). A script called
   by absolute path does not pass a shim; the sandbox and the post-run check are the backstop. Its caller is `implementor-run.sh`.
-- **Provider implementor** (`scripts/implementor-run.sh <card> <worktree> <branch> [<model>]`; tests
+- **Provider implementor** (`scripts/implementor-run.sh [--epic-file <file>] <card> <worktree> <branch> [<model>]`; tests
   `tests/test-implementor-run.sh`, `tests/test-supervisor-implementor-provider.sh`). With `implementor.provider` (from the
   card's repo) not `claude`, `resolver.py` resolves `start` and `continue_implementor` to the runner
   `provider-implementor`, and the driver runs the script in the card repo's checkout instead of a `claude` session. Its

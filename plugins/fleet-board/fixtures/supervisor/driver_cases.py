@@ -3497,7 +3497,7 @@ def test_a_card_without_an_epic_has_no_epic_section(base):
     b.stubs['epic.sh'] = fail_with('unexpected epic.sh call', 2)
     started = begin(b, 'start')
     assert started.kind == 'session', started
-    assert '## Epic' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
+    assert '\n## Epic\n' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
     wait_for(started)
     sub = Path(base) / 'check'
     sub.mkdir()
@@ -3506,7 +3506,7 @@ def test_a_card_without_an_epic_has_no_epic_section(base):
     b.plans(check_plan('checker-go'))
     started = begin_check(b)
     assert started.kind == 'session', started
-    assert '## Epic' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
+    assert '\n## Epic\n' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
     finish_all(b, started)
 
 
@@ -3519,7 +3519,7 @@ def test_an_unreadable_epic_gives_no_section_and_one_event(base):
         b.stubs['worktree.sh'] = ok(b.worktree + '\n')
         started = begin(b, 'start')
         assert started.kind == 'session', (name, started)
-        assert '## Epic' not in b.prompt(), (name, b.prompt())
+        assert '\n## Epic\n' not in b.prompt(), (name, b.prompt())
         assert epic_events(b) == ['E9 could not be read for C12'], (name, b.state.events)
         assert b.card()['state'] == 'in_progress', name
         wait_for(started)

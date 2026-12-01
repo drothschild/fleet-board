@@ -394,11 +394,13 @@ In `resolver_cases.py`: the dispatch above, and a configured `models.architect_r
 
 **Files:**
 - Modify: `scripts/supervisor/driver.py`, `scripts/supervisor/defaults/premise-check-prompt.md`, `fixtures/supervisor/driver_cases.py`, `CLAUDE.md`
+- Modify (built: the provider runners, see below): `scripts/implementor-run.sh`, `scripts/evidence-review.sh`, `scripts/providers/implementor-prompt.md`, `scripts/providers/evidence-review-prompt.md`, `tests/test-implementor-run.sh`, `tests/test-evidence-review.sh`, `tests/test-supervisor-implementor-provider.sh`, `README.md`, `docs/config.md`
 
 **Interfaces:**
 - Consumes: `epic.sh read` (Task 1); the card's `epic` from `board-read.sh` (Task 2).
 - Produces: an `epic` input and section, label `Epic`, in `_SECTIONS` for `implementor`, `reviewer`, `fixer` and `checker`. Its text is `E<id>: <title>`, then `Intent`, then `Design (revision <n>)`. For the checker it also holds the as-built log in the form Task 6 gives. A card with no epic has no such section.
 - The section is read once per dispatch with `epic.sh read <id>`. A read that fails gives no section and one event `E<id> could not be read for C<n>`; the action goes on.
+- As built: the section is the last of each role's `_SECTIONS`, under `### Intent`, `### Design (revision <n>)` and (checker) `### As-built log`, since the intent and design may hold any heading. The provider implementor and the provider evidence reviewer build their own prompts, so the driver passes the same text as `--epic-file <file>`, first in the script's arguments; `implementor-run.sh` ends its prompt with `## Epic`, `evidence-review.sh` adds `Epic of this card:` after the card. A stage reviewer (agent or provider) gets no epic: the spec names only the implementor, reviewer, fixer and premise check.
 - `defaults/premise-check-prompt.md` gains two sentences: when an Epic section is present, a proposed rewrite must keep to the epic's intent, and a card that contradicts the design or the as-built log is `stale`.
 - No file under `agents/` changes. Whether the three clean-room roles act on a section their files do not mention is not known. It is checked after this task by one live run per role against a fixture card (`behavioral-*.sh`, which costs usage: run it only when the owner asks). If a role ignores the section, re-authoring its agent file is a separate decision.
 

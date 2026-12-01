@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# implementor-run.sh <card> <worktree> <branch> [<model>] - run the implementor through implementor.provider
-# (on <model> in place of implementor.model when given, as the supervisor does for an escalated card):
+# implementor-run.sh [--epic-file <file>] <card> <worktree> <branch> [<model>] - run the implementor through
+# implementor.provider (on <model> in place of implementor.model when given, as the supervisor does for an
+# escalated card; with the text of --epic-file as the prompt's last section, `## Epic`, for a child of an epic):
 # the provider's implement_command in the card's worktree, behind providers/guard/, then check and
 # post the one report it wrote. Run from the card's repo checkout.
 #
@@ -24,7 +25,15 @@ die() {
   exit "${2:-1}"
 }
 
-[ $# -eq 3 ] || [ $# -eq 4 ] || die "usage: implementor-run.sh <card> <worktree> <branch> [<model>]" 2
+USAGE="usage: implementor-run.sh [--epic-file <file>] <card> <worktree> <branch> [<model>]"
+EPIC_FILE=""
+if [ "${1:-}" = --epic-file ]; then
+  [ $# -ge 2 ] || die "$USAGE" 2
+  EPIC_FILE="$2"
+  shift 2
+  [ -f "$EPIC_FILE" ] || die "file not found: $EPIC_FILE" 2
+fi
+[ $# -eq 3 ] || [ $# -eq 4 ] || die "$USAGE" 2
 N="$1" WT_IN="$2" BRANCH="$3"
 fb_valid_number "$N" || die "card number must be numeric, got: $N" 2
 
@@ -109,16 +118,22 @@ CONFIG="$(jq -S . <<<"$FLEET_CFG")" || die "cannot prepare the prompt config"
 awk 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next } { print }' \
   "$HERE/../agents/implementor.md" > "$TMP/spec" && [ -s "$TMP/spec" ] || die "cannot read the implementor spec"
 
+: > "$TMP/epic"
+if [ -n "$EPIC_FILE" ]; then
+  cp "$EPIC_FILE" "$TMP/epic" || die "cannot read the epic file"
+fi
+
 REPORT="$PTMP/report.md"
 # Substitute once so placeholders appearing in card text stay literal.
 jq -n --rawfile tpl "$HERE/providers/implementor-prompt.md" --rawfile spec "$TMP/spec" \
-  --rawfile rules "$TMP/rules" --argjson card "$CARD" --arg n "$N" --arg wt "$WT" --arg branch "$BRANCH" \
+  --rawfile rules "$TMP/rules" --rawfile epic "$TMP/epic" --argjson card "$CARD" --arg n "$N" --arg wt "$WT" --arg branch "$BRANCH" \
   --arg config "$CONFIG" --arg note "$NOTE" --arg open "$OPEN" --arg scripts "$HERE" --arg report "$REPORT" '
   {SPEC: $spec, SCRIPTS: $scripts, REPORT: $report, NUMBER: $n, TITLE: ($card.title // ""),
    BODY: ($card.body // ""),
    ACCEPTANCE: (($card.acceptance // []) | if length == 0 then "none" else map("- " + .) | join("\n") end),
    WORKTREE: $wt, BRANCH: $branch, CONFIG: $config, NOTE: $note, OPEN: $open,
-   RULES: (if $rules == "" then "" else "\n## Project rules\n" + $rules end)} as $v
+   RULES: (if $rules == "" then "" else "\n## Project rules\n" + $rules end),
+   EPIC: (if $epic == "" then "" else "\n## Epic\n" + ($epic | rtrimstr("\n")) + "\n" end)} as $v
   | [{role: "user", content: ($tpl | gsub("\\{\\{(?<k>[A-Z]+)\\}\\}"; $v[.k]))}]' > "$TMP/messages.json" ||
   die "cannot build the prompt"
 

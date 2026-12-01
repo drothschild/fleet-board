@@ -196,6 +196,10 @@ epic is flagged for a person. The card stays in Done throughout.
 
 Set `epics.record: false` to turn it off. `models.architect_record` picks the model (default `sonnet`).
 
+The implementor, reviewer and fixer of a child card are given the epic's intent and current design in an `Epic`
+section at the end of their prompt. The premise check is also given the as-built log, so a card that contradicts it
+is `stale`, and a rewrite it proposes keeps to the epic's intent.
+
 ## Merger and deploys
 
 Under `merge.policy: auto` the supervisor merges a reviewed PR, runs the card's `## After merge` steps, then runs the **merger**: a role that follows a persona to do project-specific work after a merge, such as a deploy, and to judge a refused merge. It never merges and never moves a card.

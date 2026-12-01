@@ -530,17 +530,18 @@ def _parse_time(text):
     return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
 
 
+# `epic` comes last wherever it appears: an epic's intent and design are Markdown that may hold any `## ` heading
 _SECTIONS = {
     'implementor': ('number', 'title', 'body', 'acceptance', 'open_cards', 'project_rules', 'worktree', 'branch', 'note', 'config',
-                    'scripts'),
+                    'scripts', 'epic'),
     'reviewer': ('number', 'body', 'acceptance', 'open_cards', 'pr', 'diff', 'report', 'worktree', 'config', 'round',
-                 'prev_sha', 'findings', 'scripts'),
+                 'prev_sha', 'findings', 'scripts', 'epic'),
     'fixer': ('number', 'title', 'body', 'acceptance', 'open_cards', 'pr', 'worktree', 'findings', 'config',
-              'scripts'),
+              'scripts', 'epic'),
     'stage-reviewer': ('number', 'body', 'acceptance', 'pr', 'diff', 'report', 'worktree', 'config', 'stage_name',
                        'brief', 'round', 'prev_sha', 'findings', 'scripts', 'post'),
     'checker': ('number', 'title', 'body', 'acceptance', 'mode', 'open_cards', 'entry', 'filed_by', 'all_cards',
-                'checkout', 'scripts', 'instructions', 'working_rules', 'config'),
+                'checkout', 'scripts', 'instructions', 'working_rules', 'config', 'epic'),
     'merger': ('number', 'title', 'pr', 'mode', 'pr_head', 'merge_commit', 'refusal', 'persona', 'persona_hash', 'config',
                'scripts'),
     # the paths first: the card, the reports and the design are Markdown that may hold any `## ` heading
@@ -558,7 +559,7 @@ _LABELS = {
     'checkout': 'Checkout', 'instructions': 'Instructions', 'working_rules': "Planner's working rules",
     'refusal': 'Refusal', 'persona': 'Persona', 'project_rules': 'Project rules', 'persona_hash': 'Persona hash',
     'pull_request': 'Pull request', 'reports': 'Role reports', 'epic_intent': 'Epic intent', 'epic_design': 'Epic design',
-    'epic_log': 'Epic log', 'siblings': 'Sibling cards', 'design_out': 'Design out',
+    'epic_log': 'Epic log', 'siblings': 'Sibling cards', 'design_out': 'Design out', 'epic': 'Epic',
 }
 DIFF_FILE_LINES = 1500
 
@@ -988,7 +989,8 @@ class CardDriver:
                       'mode': run.mode, 'checkout': path,
                       'scripts': str(self.plugin_dir / 'scripts'),
                       'instructions': CHECK_INSTRUCTIONS.read_text(errors='replace'),
-                      'working_rules': working_rules, 'config': json.dumps(c.config, indent=2, sort_keys=True)}
+                      'working_rules': working_rules, 'config': json.dumps(c.config, indent=2, sort_keys=True),
+                      'epic': self._epic_text(c, card, log=True)}
             if mode == 'draft':
                 inputs.update(entry=record['entry'], filed_by=record.get('from'),
                               all_cards=self._open_cards(c, with_state=True, closed=True))
@@ -1302,6 +1304,7 @@ class CardDriver:
                    stage=stage if stage is None else self._stage_name(stage))
         note = c.note()
         card = self._read_card(c)
+        epic = self._epic_text(c, card) if role in ('implementor', 'reviewer', 'fixer') else None
         inputs = {'number': c.n, 'title': card.get('title'), 'body': card.get('body'),
                   'acceptance': ''.join('- %s\n' % a for a in card.get('acceptance') or []) or 'none',
                   'config': json.dumps(c.checkout()[1], indent=2, sort_keys=True), 'scripts': str(self.plugin_dir / 'scripts')}
@@ -1325,11 +1328,35 @@ class CardDriver:
         else:
             self._review_inputs(c, run, note, card, inputs)
         if not run.script:
+            inputs['epic'] = epic
             run.prompt = run.base_prompt = role_prompt(role, inputs, c.tmp)
+        elif epic is not None:
+            # a provider script builds its own prompt: it is given the section's text as a file
+            run.stage_args = ['--epic-file', c._file(epic)] + run.stage_args
         run.attempts_before = c.attempts_before if role == 'implementor' else None
         run.guard = self._role_snapshot(card)
         self._launch(run)
         return 'session'
+
+    def _epic_text(self, c, card, log=False):
+        """The `Epic` section of a child card's prompt, read once per dispatch: `E<id>: <title>`, the intent and
+        the design at its revision, and with `log` the as-built log. None for a card with no epic, and for one whose
+        epic cannot be read (one event; the action goes on without it)."""
+        epic = card.get('epic')
+        if not _posint(epic):
+            return None
+        got = c.soft('epic.sh', 'read', epic)
+        view = _json(got.stdout) if not got.timed_out and got.rc == 0 else None
+        rev = view.get('design_rev') if isinstance(view, dict) else None
+        if not (isinstance(rev, int) and not isinstance(rev, bool) and rev >= 0):
+            self.state.event('epic', card=c.n, message='E%d could not be read for C%d' % (epic, c.n))
+            return None
+        text = 'E%d: %s\n\n### Intent\n%s\n\n### Design (revision %d)\n%s' % (
+            epic, _first_line(str(view.get('title') or '')), str(view.get('intent') or '').strip('\n') or 'none',
+            rev, str(view.get('design') or '').strip('\n') or 'none')
+        if log:
+            text += '\n\n### As-built log\n' + self._epic_log_text(view.get('log'))
+        return text
 
     def _role_attention(self, c, role, reason):
         """Hold the card for a person: note.role_guard stops the planner until it is cleared."""

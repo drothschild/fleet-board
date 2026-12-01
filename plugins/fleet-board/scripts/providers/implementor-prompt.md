@@ -58,4 +58,4 @@ differs from the spec, this section wins.
 
 ## Open cards
 {{OPEN}}
-{{RULES}}
+{{RULES}}{{EPIC}}
