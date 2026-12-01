@@ -108,7 +108,14 @@ no file here. The gate's residual bypasses and false positives are listed in the
 - **Tick plan** (`scripts/tick-plan.sh`). Prints one JSON plan: an action per card from a
   single jq decision table (start, continue_implementor, start_review, review, fix,
   mark_ready, merge, verify_main, finish, after_merge, merge_refusal, rerun_checks, checks_failed, to_human_qa, file_pending, block, unblock,
-  skip, skip_no_acceptance, skip_card_lint, wait, advance_stage, review_stage, check_premise, draft_followup). With `premise_check.enabled` it also lists Backlog and keeps only the rows whose `followup_draft` is `pending` before any per-card read; such a card plans `draft_followup` (reason `follow-up awaits a draft`; `skip` once `action_failures` reaches `review.max_rounds`). A clean, current review in In Review
+  skip, skip_no_acceptance, skip_card_lint, wait, advance_stage, review_stage, check_premise, draft_followup, record_epic).
+  With `epics.record` (default false, and keep it so until the driver runs `record_epic`: `driver.begin` refuses the
+  action, so each pass adds to the Done card's `action_failures`; `models.architect_record`, default sonnet) and `<board.dir>/epics` present, each
+  card `epic.sh pending` lists gets one more row after the table: `record_epic`, reason `merged child of E<id> is not
+  recorded`, `state: done`, `epic: <id>` (also in `--candidates`, whose row carries `epic` only for it, and in
+  `--candidates --card <n>` for that card); `epic.sh pending` runs at most once per plan and never in `--settle-merge`,
+  and a failure plans nothing for epics and adds one plan warning. `tests/tick-plan-lib.sh` `setup_case` writes
+  `epics.record: false` unless the case's extra YAML sets `epics:`; `epic_case` builds an epic and a Done child. With `premise_check.enabled` it also lists Backlog and keeps only the rows whose `followup_draft` is `pending` before any per-card read; such a card plans `draft_followup` (reason `follow-up awaits a draft`; `skip` once `action_failures` reaches `review.max_rounds`). A clean, current review in In Review
   with `merge.policy: auto`, a non-draft PR, no human QA need, no pending check and a red check that
   `merge.ignore_checks` does not cover plans `rerun_checks` (no `checks_rerun` for the PR head: the driver runs
   `gh run rerun <id> --failed` per red check and notes `checks_rerun {sha, checks, at}`) or, with `checks_rerun.sha`
@@ -168,12 +175,14 @@ no file here. The gate's residual bypasses and false positives are listed in the
   paths hold new starts, while existing work can continue. Selected starts reserve
   scope in ascending card-number order; a waiting card reserves nothing. Normalized
   directory scopes cover descendants with path-boundary matching. `start_review`, `review`,
-  `review_stage`, `update_branch`, `land`, `after_merge`, `merge_refusal`, `merge`, `rerun_checks`, `checks_failed`, `check_premise` and `draft_followup` (`scheduler.SCOPE_FREE_ACTIONS`) reserve no scope and are never
+  `review_stage`, `update_branch`, `land`, `after_merge`, `merge_refusal`, `merge`, `rerun_checks`, `checks_failed`, `check_premise`, `draft_followup` and `record_epic` (`scheduler.SCOPE_FREE_ACTIONS`) reserve no scope and are never
   scope-checked against other cards; they still take a slot and one action per card, except that one card's
   reviewer actions (`scheduler.REVIEWER_ACTIONS`: `start_review`, `review`, `review_stage`) run together, one per
   reviewer (the evidence reviewer, one per stage): the scheduler holds a running reviewer's own row, and holds
   every other action of the card (a fix, an update_branch, a start, a merge) while any reviewer runs, and the
-  reviewers while any of those runs. `State.active` keeps the card's first action, `State.actions_for(card)` all
+  reviewers while any of those runs. At most one `record_epic` per `epic` is admitted, none beside a running one of that
+  epic (`E<id> is recording C<n>`): `state.Action.epic`, copied by `driver.begin` from the row when a positive integer,
+  reaches the scheduler through `loop._active_claims` (the key only when set). `State.active` keeps the card's first action, `State.actions_for(card)` all
   of them, `State.end(card, action)` ends one, and the snapshot lists the further ones under `also`. The card's
   marker stays until its last action ends. `worktree.sh review <n> <pr> <stage>` gives a stage reviewer its own
   checkout `<n>-review-<stage>` (and copy), so reviewers never share one. It first removes the card's stage checkouts and copies whose stage is no longer in the configured `review.stages` (built-ins merged, disabled dropped), as `remove` does; a path resolving outside the base is left with a warning. Settle plans do

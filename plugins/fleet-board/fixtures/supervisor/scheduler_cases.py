@@ -262,7 +262,7 @@ def test_every_planned_action_is_classified():
     expected = {0: ['continue_implementor', 'fix', 'review', 'review_stage'],
                 1: ['start_review', 'unblock', 'update_branch', 'land', 'advance_stage', 'to_human_qa', 'mark_ready',
                     'verify_main', 'finish', 'block', 'file_pending', 'merge', 'after_merge', 'merge_refusal',
-                    'move_to_review', 'check_premise', 'draft_followup', 'rerun_checks', 'checks_failed'],
+                    'move_to_review', 'check_premise', 'draft_followup', 'rerun_checks', 'checks_failed', 'record_epic'],
                 2: ['start']}
     for klass, actions in expected.items():
         for action in actions:
@@ -804,6 +804,61 @@ def test_a_missing_repo_on_a_reservation_means_the_home_repo():
     assert same['admitted'] == [] and same['waits'][0]['reason'] == 'scope reserved by #9', same
 
 
+def _record(number, epic):
+    return dict(candidate(number, 'record_epic', paths=[]), epic=epic, reason='merged child of E%d is not recorded' % epic)
+
+
+def test_one_record_epic_per_epic_is_admitted():
+    result = Scheduler(clock=lambda: 0).admit([_record(8, 1), _record(7, 1)], limits=LIMITS)
+    assert [x['number'] for x in result['admitted']] == [7], result
+    assert result['waits'] == [{'number': 8, 'reason': 'E1 is recording C7'}], result['waits']
+
+
+def test_record_epic_waits_for_a_running_one():
+    running = [{'number': 7, 'provider': 'claude', 'paths': [], 'action': 'record_epic', 'epic': 1}]
+    result = Scheduler(clock=lambda: 0).admit([_record(8, 1)], active=running, limits=LIMITS)
+    assert result['admitted'] == [] and result['waits'] == [{'number': 8, 'reason': 'E1 is recording C7'}], result
+
+
+def test_record_epics_of_two_epics_run_together():
+    result = Scheduler(clock=lambda: 0).admit([_record(7, 1), _record(9, 2)], limits=LIMITS)
+    assert [x['number'] for x in result['admitted']] == [7, 9], result
+    assert all(x.get('epic') for x in result['active']), result['active']
+
+
+def test_record_epic_is_scope_free():
+    start = candidate(12, 'start', paths=['src/a.py'])
+    rec = dict(_record(7, 1), declared_paths=['src/a.py'])
+    result = Scheduler(clock=lambda: 0).admit([start, rec], limits=LIMITS)
+    assert sorted(x['number'] for x in result['admitted']) == [7, 12], result
+
+
+def test_record_epic_is_a_classified_action():
+    result = admit_one(Scheduler(clock=lambda: 0), _record(7, 1))
+    assert [x['number'] for x in result['admitted']] == [7] and not result['attention'], result
+
+
+def test_one_record_epic_per_epic_is_admitted_from_the_scripts_provider():
+    # the provider the resolver gives these rows today: a free row is never in `occupied`
+    rows = [dict(_record(7, 1), provider='scripts'), dict(_record(8, 1), provider='scripts')]
+    result = Scheduler(clock=lambda: 0).admit(rows, limits=LIMITS)
+    assert [x['number'] for x in result['admitted']] == [7], result
+    assert result['waits'] == [{'number': 8, 'reason': 'E1 is recording C7'}], result['waits']
+
+
+def test_record_epic_rows_without_an_epic_are_not_held_by_each_other():
+    rows = [dict(_record(7, 1), epic=None), dict(_record(8, 1), epic=None)]
+    result = Scheduler(clock=lambda: 0).admit(rows, limits=LIMITS)
+    assert [x['number'] for x in result['admitted']] == [7, 8], result
+
+
 if __name__ == '__main__':
+    test_one_record_epic_per_epic_is_admitted_from_the_scripts_provider()
+    test_record_epic_rows_without_an_epic_are_not_held_by_each_other()
+    test_one_record_epic_per_epic_is_admitted()
+    test_record_epic_waits_for_a_running_one()
+    test_record_epics_of_two_epics_run_together()
+    test_record_epic_is_scope_free()
+    test_record_epic_is_a_classified_action()
     test_a_check_premise_row_is_admitted_beside_a_start_row_whose_scope_overlaps_it()
     run()

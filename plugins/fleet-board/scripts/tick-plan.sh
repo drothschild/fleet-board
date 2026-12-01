@@ -6,6 +6,12 @@
 #        tick-plan.sh --candidates --card <n> (the same row for one card, read alone; never plans start)
 #        tick-plan.sh --settle-merge <n>... (settle mode for merge-reviewed.sh, below)
 #
+# Epics: with epics.record true and <board.dir>/epics present, every card epic.sh pending lists (a Done child
+# of an epic with a pr_url and no log line) gets one more row, action record_epic, reason "merged child of
+# E<id> is not recorded", state done and epic <id>, in the plan, --candidates and --candidates --card <n>
+# (only that card's). epic.sh pending runs at most once per plan and never in --settle-merge; a failure plans
+# nothing for epics and adds one warning. No Done column is listed and no Done card's note is read for it.
+#
 # Lists the ready, in_progress, in_review, review_<name> (one per configured
 # review stage, in config order) and blocked columns, reads each card
 # once (board-read.sh; the manager note is parsed from that read with
@@ -1125,6 +1131,21 @@ if [ "$SETTLE" != true ] && [ "$CANDIDATES" != true ]; then
   done
 fi
 
+# Epics: the merged children not yet recorded (one epic.sh pending per plan; none without <board.dir>/epics)
+EPIC_PENDING='[]'
+EPIC_WARN=""
+if [ "$SETTLE" != true ] && [ "$(fb_cfg epics.record)" = true ] && [ -e "$FLEET_ROOT/$(fb_cfg board.dir)/epics" ]; then
+  if OUT_EPICS="$(bash "$FLEET_SCRIPTS/epic.sh" pending 2>/dev/null)" \
+     && OUT_EPICS="$(jq -c 'if type == "array" then [.[] | select((.card | type) == "number" and (.epic | type) == "number")] else error("not a list") end' <<<"$OUT_EPICS" 2>/dev/null)"; then
+    EPIC_PENDING="$OUT_EPICS"
+  else
+    EPIC_WARN="epics: epic.sh pending failed; no merged child of an epic is recorded this cycle"
+  fi
+  if [ -n "$ONE_CARD" ]; then
+    EPIC_PENDING="$(jq -c --argjson n "$ONE_CARD" 'map(select(.card == $n))' <<<"$EPIC_PENDING")" || EPIC_PENDING='[]'
+  fi
+fi
+
 # A lookup that failed on a GitHub rate limit fails the plan, so the wrapper
 # waits out the reset (finish adds "resets at") instead of skipping the cards
 if grep -qi 'rate limit' "$ERR_FILE" && jq -se 'any(.[]; .lookup_failed != null)' "$CARDS_FILE" >/dev/null 2>&1; then
@@ -1245,7 +1266,7 @@ done <<<"$(jq -r '. as $c | (.review.stages // [])[] | select(.provider != null)
 TODAY="${FLEET_BOARD_TODAY:-$(date -u +%Y-%m-%d)}"
 IGNORE_CHECKS_JQ="$(cat "$FLEET_SCRIPTS/ignore-checks.jq")" || fb_die 1 "cannot read ignore-checks.jq"
 
-jq -s -c --slurpfile actual_scope "$SCOPE_FILE" --slurpfile version_scope "$VERSION_FILE" --argjson settle "$SETTLE" --argjson candidates "$CANDIDATES" --argjson no_start "$([ -n "$ONE_CARD" ] && echo true || echo false)" --argjson keepmerge "$KEEP_MERGE" --argjson cfg "$FLEET_CFG" --arg base "$BASE" --arg pre "$PREFLIGHT_WARNING" --arg note_sh "$FLEET_SCRIPTS/note.sh" --arg default_branch "$DEFAULT_BRANCH" --argjson unset "$UNSET" --argjson closed_pending "$CLOSED_PENDING" --arg today "$TODAY" "$IGNORE_CHECKS_JQ$PATH_GLOB_JQ"'
+jq -s -c --slurpfile actual_scope "$SCOPE_FILE" --slurpfile version_scope "$VERSION_FILE" --argjson settle "$SETTLE" --argjson candidates "$CANDIDATES" --argjson no_start "$([ -n "$ONE_CARD" ] && echo true || echo false)" --argjson keepmerge "$KEEP_MERGE" --argjson cfg "$FLEET_CFG" --arg base "$BASE" --arg pre "$PREFLIGHT_WARNING" --arg note_sh "$FLEET_SCRIPTS/note.sh" --arg default_branch "$DEFAULT_BRANCH" --argjson unset "$UNSET" --argjson closed_pending "$CLOSED_PENDING" --argjson epic_pending "$EPIC_PENDING" --arg epic_warn "$EPIC_WARN" --arg today "$TODAY" "$IGNORE_CHECKS_JQ$PATH_GLOB_JQ"'
   # One shared rule (ignore-checks.jq) for every merge decision: the review rows and the merging row
   def green: .statusCheckRollup | ic_green($cfg.merge.ignore_checks; $today);
   # The red checks nothing ignores (name, detailsUrl), and whether any uncovered check is still pending
@@ -1663,9 +1684,14 @@ jq -s -c --slurpfile actual_scope "$SCOPE_FILE" --slurpfile version_scope "$VERS
           | if $card.action == "start" then .reserved += [{number:$card.number,paths:$paths}] else . end
         end) end) as $selected
   | $selected.cards as $cards
+  # a merged child of an epic that is not recorded: one record_epic row, for a card the plan does not hold
+  | ($cards + [$epic_pending[] | .card as $c | select(any($cards[]; .number == $c) | not)
+      | {number: .card, title: "", state: "done", action: "record_epic", reason: "merged child of E\(.epic) is not recorded",
+         epic: .epic, pr_url: .pr_url, failures: (.failures // 0), branch: null, worktree: null, pr: null, head_sha: null,
+         round: null, models: null, escalated: false, needs_human_qa: null, stage: null, comment_needed: null, stack: null, deps_warnings: []}]) as $cards
   | (if $candidates then
-       {schema_version:2,warnings:ic_expired($cfg.merge.ignore_checks; $today),candidates:[$cards[] as $card
-         | (first($all[] | select(.number == $card.number)) // {}) as $source
+       {schema_version:2,warnings:(ic_expired($cfg.merge.ignore_checks; $today) + (if $epic_warn != "" then [$epic_warn] else [] end)),candidates:[$cards[] as $card
+         | (first($all[] | select(.number == $card.number)) // {state: $card.state}) as $source
          | (first($actual_scope[] | select(.number == $card.number)) // {paths:[],unknown:false}) as $actual
          | ([$source.labels[]? | (if type == "object" then .name else . end)
              | select(. == "fleet:priority:high" or . == "fleet:priority:normal" or . == "fleet:priority:low")] | unique) as $priority_labels
@@ -1679,7 +1705,8 @@ jq -s -c --slurpfile actual_scope "$SCOPE_FILE" --slurpfile version_scope "$VERS
             models:$card.models,escalated:$card.escalated,findings:$card.findings,waiting_on:$card.waiting_on,
             needs_human_qa:$card.needs_human_qa,comment_needed:$card.comment_needed,lint:$card.lint,
             lint_marker:$card.lint_marker,ignored_checks:$card.ignored_checks,retry_after:$card.retry_after,
-            red_checks:$card.red_checks,pass:$card.pass} ]}
+            red_checks:$card.red_checks,pass:$card.pass}
+           + (if $card.epic != null then {epic:$card.epic} else {} end)]}
      else
   {dispatchable: (($settle | not) and ($pre == "") and any($cards[];
         (.action != "skip" and .action != "wait" and .action != "file_pending" and .action != "skip_no_acceptance" and .action != "skip_card_lint")
@@ -1713,6 +1740,7 @@ jq -s -c --slurpfile actual_scope "$SCOPE_FILE" --slurpfile version_scope "$VERS
        + [$cards[] | .deps_warnings[]]
        + [$cards[] | select(.pending_wait) | "pending follow-ups on #\(.number) wait for a PR"]
        + $closed_pending
+       + (if $epic_warn != "" then [$epic_warn] else [] end)
        # Once per provider stage acted on whose key is unset: a held review_stage,
        # fix in it, or advance_stage into it (the following review_stage waits)
        + ([$cards[] | select((.key_held or .action == "fix" or .action == "advance_stage")
