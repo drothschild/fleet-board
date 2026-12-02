@@ -1537,6 +1537,7 @@ def fake_plugin(b, exit_code, stdout, stderr=''):
     (plugin / 'scripts').mkdir(parents=True, exist_ok=True)
     script = ('#!/bin/bash\nprintf \'%s\\n\' "$@" > "$FAKE_STAGE_DIR/args.txt"\nprev=""\n'
               'for a in "$@"; do [ "$prev" = --impl-report ] && cp "$a" "$FAKE_STAGE_DIR/impl.txt"; '
+              '[ "$prev" = --epic-file ] && cp "$a" "$FAKE_STAGE_DIR/epic.txt"; '
               'prev=$a; done\ncat "$FAKE_STAGE_DIR/stdout.json"\n'
               '[ -f "$FAKE_STAGE_DIR/stderr.txt" ] && cat "$FAKE_STAGE_DIR/stderr.txt" >&2\n'
               'exit "$(cat "$FAKE_STAGE_DIR/exit")"\n')
@@ -3409,6 +3410,195 @@ def test_the_driver_may_run_the_epic_script_with_its_two_flags(base):
     assert 'epic.sh' in scripts.ALLOWED
     assert {'--design-file', '--expect-rev'} <= driver._FLAGS
     assert driver._ROLE_OF['record_epic'] == 'architect' and 'record_epic' in driver.ROLE_ACTIONS
+
+
+# --- Task 7: the epic reaches the premise check and the roles -------------------------------------------------------
+
+EPIC_VIEW = {
+    'id': 1, 'title': 'Calculator', 'intent': 'A calculator for the toy app.\n', 'state': 'open',
+    'design': '# Calculator design\nEvery operation is a pure function.\n', 'design_rev': 2, 'attention': [],
+    'log': [{'card': 7, 'pr': 5, 'merge_commit': 'f' * 40, 'at': '2026-01-01T00:00:00Z', 'built': 'The add operation.',
+             'decisions': ['numbers are integers'], 'departures': ['no floats yet'], 'design_rev': 2}],
+    'children': []}
+# the text of the section (the file a provider script is given); the prompt puts it under '## Epic'
+EPIC_TEXT = ('E1: Calculator\n\n### Intent\nA calculator for the toy app.\n\n'
+             '### Design (revision 2)\n# Calculator design\nEvery operation is a pure function.')
+EPIC_SECTION = '## Epic\n' + EPIC_TEXT
+EPIC_LOG = '\n\n### As-built log\nC7: The add operation.\n  - decision: numbers are integers\n  - departure: no floats yet'
+
+
+def child_of_epic(b, epic=1, read=None):
+    """Card 12 is a child of E<epic>. epic.sh is a fake: `read` prints EPIC_VIEW, or gives `read` when one is passed."""
+    card = b.card()
+    card['epic'] = epic
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    b.stubs['epic.sh'] = lambda *a: ((read or ok(json.dumps(EPIC_VIEW) + '\n')) if a[0] == 'read'
+                                     else fail_with('unexpected epic.sh call', 2))
+
+
+def test_an_implementor_prompt_for_a_child_carries_the_epic(base):
+    b = board_for(base)
+    child_of_epic(b)
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'start')
+    assert started.kind == 'session' and started.action.role == 'implementor', started
+    prompt = b.prompt()
+    # the last section: the intent and the design are Markdown that may hold any heading
+    assert prompt.endswith(EPIC_SECTION + '\n'), prompt
+    assert 'The add operation.' not in prompt and 'As-built log' not in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    assert not epic_events(b), b.state.events
+    wait_for(started)
+
+
+def test_a_reviewer_and_a_fixer_prompt_carry_the_epic(base):
+    b = board_for(base, 'in_review')
+    child_of_epic(b)
+    b.put_note({'round': 1, 'pr': 34, 'state': 'in_review', 'branch': BRANCH, 'worktree': b.worktree})
+    worktree_ok(b)
+    b.gh_result = ok('diff --git a/x b/x\n+line\n')
+    b.plans({'report': 'reviewer-findings'})
+    started = begin(b, 'review', state='in_review', round=1)
+    assert started.kind == 'session' and started.action.role == 'reviewer', started
+    prompt = b.prompt()
+    assert prompt.endswith(EPIC_SECTION + '\n') and 'As-built log' not in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    wait_for(started)
+    sub = Path(base) / 'fix'
+    sub.mkdir()
+    b = board_for(sub, 'in_review')
+    child_of_epic(b)
+    seed_fix(b)
+    b.plans({'report': 'fixer-ok'})
+    started = begin(b, 'fix', state='in_review', round=1)
+    assert started.kind == 'session' and started.action.role == 'fixer', started
+    prompt = b.prompt()
+    assert prompt.endswith(EPIC_SECTION + '\n') and 'As-built log' not in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    wait_for(started)
+
+
+def test_the_checker_prompt_also_carries_the_as_built_log(base):
+    b = premise_board(base)
+    child_of_epic(b)
+    b.plans(check_plan('checker-go'))
+    started = begin_check(b)
+    assert started.kind == 'session' and started.action.role == 'checker', started
+    prompt = b.prompt()
+    assert prompt.endswith(EPIC_SECTION + EPIC_LOG + '\n'), prompt
+    assert CHECK_PROMPT.read_text() in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    finish_all(b, started)
+
+
+def test_a_card_without_an_epic_has_no_epic_section(base):
+    b = board_for(base)
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    b.stubs['epic.sh'] = fail_with('unexpected epic.sh call', 2)
+    started = begin(b, 'start')
+    assert started.kind == 'session', started
+    assert '\n## Epic\n' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
+    wait_for(started)
+    sub = Path(base) / 'check'
+    sub.mkdir()
+    b = premise_board(sub)
+    b.stubs['epic.sh'] = fail_with('unexpected epic.sh call', 2)
+    b.plans(check_plan('checker-go'))
+    started = begin_check(b)
+    assert started.kind == 'session', started
+    assert '\n## Epic\n' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
+    finish_all(b, started)
+
+
+def test_an_unreadable_epic_gives_no_section_and_one_event(base):
+    for name, read in (('absent', fail_with('epic E9 does not exist', 3)), ('no-revision', ok('{"id": 9}\n')),
+                       ('bool-revision', ok('{"id": 9, "design_rev": true}\n')),
+                       ('failed-with-a-view', fail_with('', 1)._replace(stdout=json.dumps(EPIC_VIEW)))):
+        sub = Path(base) / name
+        sub.mkdir()
+        b = board_for(sub)
+        child_of_epic(b, epic=9, read=read)
+        b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+        started = begin(b, 'start')
+        assert started.kind == 'session', (name, started)
+        assert '\n## Epic\n' not in b.prompt(), (name, b.prompt())
+        assert epic_events(b) == ['E9 could not be read for C12'], (name, b.state.events)
+        assert b.card()['state'] == 'in_progress', name
+        wait_for(started)
+
+
+def test_an_epic_with_no_design_yet_still_gives_a_section(base):
+    # epic.sh create without a design file gives design_rev 0 and an empty design: the default state of an epic
+    b = board_for(base)
+    view = dict(EPIC_VIEW, title='Calculator\nsecond line', intent='', design='', design_rev=0, log=[])
+    child_of_epic(b, read=ok(json.dumps(view) + '\n'))
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'start')
+    assert started.kind == 'session', started
+    want = '## Epic\nE1: Calculator\n\n### Intent\nnone\n\n### Design (revision 0)\nnone\n'
+    assert b.prompt().endswith(want), b.prompt()
+    assert not epic_events(b), b.state.events
+    wait_for(started)
+
+
+def test_a_continued_implementor_and_a_drafting_checker_carry_the_epic(base):
+    b = board_for(base, 'in_progress')
+    child_of_epic(b)
+    b.put_note({'implementor_attempts': 1, 'branch': BRANCH, 'worktree': b.worktree, 'round': 0})
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'continue_implementor', state='in_progress')
+    assert started.kind == 'session' and started.action.role == 'implementor', started
+    assert b.prompt().endswith(EPIC_SECTION + '\n'), b.prompt()
+    wait_for(started)
+    sub = Path(base) / 'draft'
+    sub.mkdir()
+    b = draft_board(sub)
+    child_of_epic(b)
+    b.plans(check_plan('checker-drafted'))
+    started = begin_draft(b)
+    assert started.kind == 'session' and started.action.role == 'checker', started
+    assert b.prompt().endswith(EPIC_SECTION + EPIC_LOG + '\n'), b.prompt()
+    finish_all(b, started)
+
+
+def test_a_redispatched_role_keeps_the_epic_without_reading_it_again(base):
+    b = board_for(base)
+    child_of_epic(b)
+    started = started_implementor(b, 'no-verified', more=[{'report': 'implementor-ok'}])
+    outcome = run_role(b, started)
+    assert outcome.redispatch is True, outcome
+    b.driver.finish(started.action, wait_for(started))
+    assert EPIC_SECTION in b.prompt(2), b.prompt(2)
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+
+
+def test_an_evidence_reviewer_is_given_the_epic_as_a_file(base):
+    b = board_for(base, 'in_review', config=EVIDENCE_CONFIG)
+    child_of_epic(b)
+    b.put_note({'round': 1, 'pr': 34, 'state': 'in_review', 'branch': BRANCH, 'worktree': b.worktree})
+    fake_plugin(b, 0, json.dumps({'status': 'posted', 'report_file': report_file(b, 'reviewer-ok'),
+                                  'parsed': {}, 'provider': 'codex', 'model': 'gpt-5', 'sha': 'deadbee',
+                                  'input_tokens': None, 'output_tokens': None, 'attempts': 1}))
+    started = begin(b, 'review', state='in_review', round=1)
+    assert started.kind == 'session' and started.action.provider == 'codex', started
+    run_role(b, started)
+    args = (b.fake / 'args.txt').read_text().split('\n')
+    assert args[0] == '--epic-file' and args[2:6] == ['12', '34', '--round', '1'], args
+    assert (b.fake / 'epic.txt').read_text() == EPIC_TEXT
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+
+
+def test_a_stage_reviewer_is_not_given_the_epic(base):
+    out = {'status': 'posted', 'report_file': None, 'parsed': {}, 'provider': 'codex', 'model': 'gpt-5',
+           'input_tokens': 5, 'output_tokens': 6, 'attempts': 1}
+    b, stage = provider_stage_board(base, 0, '')
+    child_of_epic(b)
+    out['report_file'] = report_file(b, 'stage-reviewer-findings')
+    fake_plugin(b, 0, json.dumps(out))
+    run_role(b, begin(b, 'review_stage', state='review_security', stage=stage, round=1))
+    args = (b.fake / 'args.txt').read_text().split('\n')
+    assert args[:4] == ['12', '34', '--stage', 'security'] and '--epic-file' not in args, args
+    assert not epic_calls(b), b.calls
 
 
 if __name__ == '__main__':

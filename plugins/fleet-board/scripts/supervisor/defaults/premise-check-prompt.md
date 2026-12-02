@@ -19,6 +19,9 @@ status:
 - `stale`: the code moved and the card no longer fits. Give `## What changed` (one paragraph) and, when you can,
   `## Proposed scope` and `## Proposed acceptance` (both or neither).
 
+When the inputs hold an `## Epic` section (the last of them), the card is part of that epic, and a proposed rewrite must keep to the
+epic's intent. A card that contradicts the epic's design or its as-built log is `stale`, even when it agrees with the code.
+
 ## What to decide (mode `draft`)
 
 A role filed this card in Backlog while working on another card (`## Filed by card`). The card holds the finding as the

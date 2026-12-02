@@ -55,7 +55,7 @@ providers:
 
 ### What a provider implementor is sent
 
-**Data egress.** A provider implementor sends the repository's code and the card to the provider's service. The prompt holds the implementor spec, the card title, body and acceptance items, the worktree path, the branch, the merged config JSON, the manager note, the other open cards' titles and the project rules; the session then sends whatever it reads while it works. A command provider sends all of that to the program it runs, and whatever that program forwards (the `codex` preset sends it to OpenAI through the Codex CLI; its sandbox limits writes, not reads, so it can read the whole repository). Use a provider only for repos whose code and cards you may send to it.
+**Data egress.** A provider implementor sends the repository's code and the card to the provider's service. The prompt holds the implementor spec, the card title, body and acceptance items, the worktree path, the branch, the merged config JSON, the manager note, the other open cards' titles, the project rules and, for a child of an epic, the epic's title, intent and design; the session then sends whatever it reads while it works. A command provider sends all of that to the program it runs, and whatever that program forwards (the `codex` preset sends it to OpenAI through the Codex CLI; its sandbox limits writes, not reads, so it can read the whole repository). Use a provider only for repos whose code and cards you may send to it.
 
 ### What the guard replicates
 
@@ -70,9 +70,9 @@ The paid scenario `behavioral-role.sh implementor-codex` (with `SANDBOX_REPO`, a
 
 ### The provider implementor runner
 
-`scripts/implementor-run.sh <card> <worktree> <branch> [<model>]`, run from the card's repo checkout, does one provider implementor run, on `<model>` in place of `implementor.model` when given. The supervisor runs it; a person or a script can too.
+`scripts/implementor-run.sh [--epic-file <file>] <card> <worktree> <branch> [<model>]`, run from the card's repo checkout, does one provider implementor run, on `<model>` in place of `implementor.model` when given. With `--epic-file` (the supervisor passes it for a child of an epic) the file's text is the prompt's last section, `## Epic`; a file that does not exist exits 2. The supervisor runs it; a person or a script can too.
 
-It builds one prompt from `providers/implementor-prompt.md`: the spec text of `agents/implementor.md`, then the card, its acceptance items, the worktree path, the branch, the config JSON, the manager note, the open cards, and the project rules (`implementor.persona` file text, then `implementor.persona_append`). The prompt also names the scripts directory and the report file.
+It builds one prompt from `providers/implementor-prompt.md`: the spec text of `agents/implementor.md`, then the card, its acceptance items, the worktree path, the branch, the config JSON, the manager note, the open cards, the project rules (`implementor.persona` file text, then `implementor.persona_append`) and, with `--epic-file`, the epic. The prompt also names the scripts directory and the report file.
 
 The provider's `implement_command` runs in the worktree behind the [provider guard](gates.md), with the prompt on stdin, `TMPDIR` set to the run's temp directory, and these placeholders replaced: `{model}`, `{dir}` (the worktree), `{tmp}` (the temp directory), `{gitdir}` (the worktree's git directory) and `{gitcommon}` (the repository's git directory). A command must not quote a placeholder other than `{model}`; the runner quotes the paths.
 
@@ -149,6 +149,8 @@ Stacked pull requests are opt-in. `stacking: { enabled: false }` is the default,
 ## `epics.record` and `models.architect_record`
 
 After a child of an epic merges, the supervisor can record it in the epic: a session reads what was built and writes one line to the epic's log, revising the design when the child changed it. `epics: { record: true }` is the default; with `false` no `record_epic` action is planned. Any value but `true` or `false` is rejected by `config.sh` (`epics.record must be true or false`). When on, `tick-plan.sh` plans `record_epic` (reason `merged child of E<id> is not recorded`) for each Done child of an epic that has a pull request and no log line, running `epic.sh pending` once per plan and not at all while the board has no `epics/` folder. The scheduler admits one record session per epic at a time. `models.architect_record` (default `sonnet`) is the model the record session uses. A record that fails (no report, a rejected report, a revised design with no design file, or a design revision that moved while it ran) counts on the epic, not on the card: after three failures the epic logs the card as unrecorded and flags itself for a person. The card stays in Done throughout. When the record says a sibling that has not started depends on something that changed, that sibling loses its premise stamp and the premise check runs before it starts, even after a person moves it into Ready.
+
+Whatever `epics.record` says, the prompts for a child of an epic (implementor, reviewer, fixer and premise check, including a provider implementor or evidence reviewer) end with an `Epic` section: the epic's title, intent and current design, and for the premise check also the as-built log. An epic that cannot be read leaves the section out and logs one event.
 
 ## `followups.status`
 
@@ -273,7 +275,7 @@ review:
       model: gpt-6-astra
 ```
 
-**Data egress.** A provider stage sends the card body, the stage's `brief`, the round, the previous round's Critical and Important findings, the latest implementor or fixer report and the PR diff (the prompt is `scripts/providers/stage-review-prompt.md`) to that provider. A command provider sends the same card, findings, report and diff to the program it runs, and whatever that program forwards (the `codex` preset sends them to OpenAI through the Codex CLI). A Codex evidence reviewer can read the whole repository and sends what it reads to OpenAI through the Codex CLI. Use a provider only for repos whose code and cards you may send to it.
+**Data egress.** A provider stage sends the card body, the stage's `brief`, the round, the previous round's Critical and Important findings, the latest implementor or fixer report and the PR diff (the prompt is `scripts/providers/stage-review-prompt.md`) to that provider. A command provider sends the same card, findings, report and diff to the program it runs, and whatever that program forwards (the `codex` preset sends them to OpenAI through the Codex CLI). A provider evidence reviewer is also sent, for a child of an epic, the epic's title, intent and design (`evidence-review.sh --epic-file`). A Codex evidence reviewer can read the whole repository and sends what it reads to OpenAI through the Codex CLI. Use a provider only for repos whose code and cards you may send to it.
 
 ## `limits`
 
