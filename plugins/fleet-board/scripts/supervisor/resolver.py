@@ -64,6 +64,8 @@ def resolve(config, candidate, card_config=None):
         return _claude('fleet-board:merger', cfg_models.get('merger') or 'sonnet', escalated)
     if action in ('check_premise', 'draft_followup'):
         return Dispatch('claude', None, CLAUDE, cfg_models.get('checker') or 'sonnet', False)
+    if action == 'record_epic':   # the epic's record session: no agent file, never escalated
+        return Dispatch('claude', None, CLAUDE, cfg_models.get('architect_record') or 'sonnet', False)
     return None
 
 

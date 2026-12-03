@@ -598,7 +598,7 @@ assert_stderr_line "stage-reviewer done: not allowed" "parse-report: role stage-
 run_parse --role stage-reviewer "$REPORTS/reviewer-missing-mutation.md"
 assert_exit "stage-reviewer: a full reviewer report without Mutation passes" 0
 run_parse --role nope "$REPORTS/stage-reviewer-ok.md"
-assert_stderr_line "usage names the role" "parse-report: usage: parse-report.sh [--role implementor|reviewer|fixer|stage-reviewer|merger|checker] [--mode after_merge|refusal|check|draft] [--commits-since-review <n>] <file>"
+assert_stderr_line "usage names the role" "parse-report: usage: parse-report.sh [--role implementor|reviewer|fixer|stage-reviewer|merger|checker|architect] [--mode after_merge|refusal|check|draft|record] [--commits-since-review <n>] <file>"
 
 # --- merger role -------------------------------------------------------------
 echo "merger"
@@ -756,6 +756,92 @@ assert_exit "reviewer-amap-docs: lowercase docs keyword is neither a test nor a 
 docs_report "$DOCS_TMP/neither.md" clean "- the README documents the flag -> README.md"
 run_parse --role reviewer "$DOCS_TMP/neither.md"
 assert_exit "reviewer-amap-docs: a line that maps to neither a test nor a doc: exit 1" 1
+
+# --- architect role (the record report) --------------------------------------
+echo "architect"
+run_parse --role architect --mode record "$REPORTS/architect-recorded.md"
+assert_exit "architect recorded: exit 0" 0
+if [ -z "$LAST_ERR" ]; then pass "architect recorded: stderr empty"; else fail "architect recorded: stderr empty" "$LAST_ERR"; fi
+assert_jq "architect recorded: status" '.status == "recorded"'
+assert_jq "architect recorded: built" '.built == "The epic record and epic.sh, with create, read and list."'
+assert_jq "architect recorded: decisions" '.decisions == ["ids are allocated under a lock", "complete is derived, never stored"]'
+assert_jq "architect recorded: departures" '.departures == ["list reads the cards once per epic"]'
+assert_jq "architect recorded: design revised" '.design == "revised"'
+assert_jq "architect recorded: intent holds is null" '.intent == null and has("intent")'
+assert_jq "architect recorded: affects C12, #14" '.affects == [12, 14] and (.affects[0] | type) == "number"'
+assert_jq "architect recorded: common keys kept" '.findings == [] and .verified.number == 101'
+
+run_parse --role architect --mode record "$REPORTS/architect-no-change.md"
+assert_exit "architect no_change: exit 0" 0
+assert_jq "architect no_change: empty lists, unchanged design" '.status == "no_change" and .decisions == [] and .departures == [] and .design == "unchanged" and .affects == [] and .intent == null'
+
+run_parse --role architect --mode record "$REPORTS/architect-intent.md"
+assert_exit "architect intent paragraph: exit 0" 0
+assert_jq "architect intent paragraph: intent is the text" '.intent == "The epic should also cover the board page, which the intent leaves out."'
+
+run_parse --role architect --mode record "$REPORTS/architect-bad-status.md"
+assert_exit "architect with a reviewer status: exit 1" 1
+assert_stderr_line "architect with a reviewer status: message" "parse-report: architect status clean is not allowed in mode record"
+run_parse --role architect --mode record "$REPORTS/architect-no-built.md"
+assert_exit "architect without ## Built: exit 1" 1
+assert_stderr_line "architect without ## Built: message" "parse-report: architect report needs ## Built"
+run_parse --role architect --mode record "$REPORTS/architect-empty-built.md"
+assert_exit "architect with an empty ## Built: exit 1" 1
+assert_stderr_line "architect with an empty ## Built: message" "parse-report: architect report needs ## Built"
+run_parse --role architect --mode record "$REPORTS/architect-bad-design.md"
+assert_exit "architect design rewritten: exit 1" 1
+assert_stderr_line "architect design rewritten: message" "parse-report: ## Design must be revised or unchanged"
+run_parse --role architect --mode record "$REPORTS/architect-bad-affects.md"
+assert_exit "architect affects with prose: exit 1" 1
+assert_stderr_line "architect affects with prose: message" "parse-report: ## Affects must list cards (C<n> or #<n>) or none"
+run_parse --role architect --mode record "$REPORTS/architect-bad-decisions.md"
+assert_exit "architect decisions with a prose line: exit 1" 1
+assert_stderr_line "architect decisions with a prose line: message" "parse-report: ## Decisions must be bullets or none"
+for f in no-change-carries no-change-revised no-change-affects; do
+  run_parse --role architect --mode record "$REPORTS/architect-$f.md"
+  assert_exit "architect $f: exit 1" 1
+  assert_stderr_line "architect $f: message" "parse-report: architect status no_change cannot carry decisions, departures, a revised design or affected cards"
+done
+
+
+# review round 1: rules the first fixtures left unpinned
+run_parse --role architect --mode record "$REPORTS/architect-no-change-departs.md"
+assert_exit "architect no_change with a departure: exit 1" 1
+assert_stderr_line "architect no_change with a departure: message" "parse-report: architect status no_change cannot carry decisions, departures, a revised design or affected cards"
+run_parse --role architect --mode record "$REPORTS/architect-bad-departures.md"
+assert_exit "architect departures with a prose line: exit 1" 1
+assert_stderr_line "architect departures with a prose line: message" "parse-report: ## Departures must be bullets or none"
+for f in affects-leading-zero affects-zero; do
+  run_parse --role architect --mode record "$REPORTS/architect-$f.md"
+  assert_exit "architect $f: exit 1" 1
+  assert_stderr_line "architect $f: message" "parse-report: ## Affects must list cards (C<n> or #<n>) or none"
+done
+run_parse --role architect --mode record "$REPORTS/architect-affects-unsorted.md"
+assert_jq "architect affects unsorted with a repeat: sorted and distinct" '.affects == [12, 14]'
+run_parse --role architect --mode record "$REPORTS/architect-none-mixed.md"
+assert_exit "architect none mixed with bullets: exit 1" 1
+assert_stderr_line "architect none mixed with bullets: message" "parse-report: ## Decisions must be bullets or none"
+run_parse --role architect --mode record "$REPORTS/architect-dash-none.md"
+assert_exit "architect - none alone means none: exit 0" 0
+assert_jq "architect - none alone means none: empty lists" '.decisions == [] and .departures == []'
+run_parse --role architect --mode record "$REPORTS/architect-dash-none-mixed.md"
+assert_exit "architect - none mixed with bullets: exit 1" 1
+assert_stderr_line "architect - none mixed with bullets: message" "parse-report: ## Decisions must be bullets or none"
+run_parse --role architect --mode record "$REPORTS/architect-intent-holds-dot.md"
+assert_jq "architect intent Holds. reads as holds" '.intent == null'
+run_parse --role architect "$REPORTS/architect-recorded.md"
+assert_exit "architect without --mode: exit 2" 2
+run_parse --role architect --mode check "$REPORTS/architect-recorded.md"
+assert_exit "architect with mode check: exit 2" 2
+run_parse --role checker --mode record "$REPORTS/checker-go.md"
+assert_exit "checker with mode record: exit 2" 2
+run_parse --role checker --mode check "$REPORTS/architect-recorded.md"
+assert_exit "checker rejects an architect status: exit 1" 1
+run_parse "$REPORTS/architect-recorded.md"
+assert_exit "no role rejects an architect status: exit 1" 1
+run_parse --role checker --mode check "$REPORTS/checker-go.md"
+assert_jq "checker JSON has no architect keys" 'has("built") or has("affects") | not'
+
 rm -rf "$DOCS_TMP"
 
 echo "-----------------------------------"

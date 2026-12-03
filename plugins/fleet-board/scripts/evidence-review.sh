@@ -14,11 +14,11 @@ die() {
   exit "${2:-1}"
 }
 
-N="" PR="" ROUND="" PREV_SHA="" FINDINGS_FILE="" IMPL_FILE="" CARD_FILE="" DIFF_FILE="" NO_POST=0
+N="" PR="" ROUND="" PREV_SHA="" FINDINGS_FILE="" IMPL_FILE="" CARD_FILE="" DIFF_FILE="" EPIC_FILE="" NO_POST=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-post) NO_POST=1; shift ;;
-    --round|--prev-sha|--findings|--impl-report|--card-file|--diff-file)
+    --round|--prev-sha|--findings|--impl-report|--card-file|--diff-file|--epic-file)
       [ $# -ge 2 ] || die "missing value for $1" 2
       case "$1" in
         --round) ROUND="$2" ;;
@@ -27,6 +27,7 @@ while [ $# -gt 0 ]; do
         --impl-report) IMPL_FILE="$2" ;;
         --card-file) CARD_FILE="$2" ;;
         --diff-file) DIFF_FILE="$2" ;;
+        --epic-file) EPIC_FILE="$2" ;;
       esac
       shift 2
       ;;
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$N" ] && [ -n "$PR" ] && [ -n "$ROUND" ] ||
-  die "usage: evidence-review.sh <n> <pr> --round <r> [--prev-sha <sha>] [--findings <file>] [--impl-report <file>] [--card-file <f>] [--diff-file <f>] [--no-post]" 2
+  die "usage: evidence-review.sh <n> <pr> --round <r> [--prev-sha <sha>] [--findings <file>] [--impl-report <file>] [--card-file <f>] [--diff-file <f>] [--epic-file <f>] [--no-post]" 2
 fb_valid_number "$N" || die "card number must be numeric, got: $N" 2
 fb_valid_number "$PR" || die "pr number must be numeric, got: $PR" 2
 case "$ROUND" in ''|*[!0-9]*) die "--round must be a positive integer" 2 ;; esac
@@ -50,7 +51,7 @@ case "$ROUND" in ''|*[!0-9]*) die "--round must be a positive integer" 2 ;; esac
 if [ "$ROUND" -ge 2 ] && [ -z "$PREV_SHA" ]; then
   die "--prev-sha is required from round 2" 2
 fi
-for f in "$FINDINGS_FILE" "$IMPL_FILE" "$CARD_FILE" "$DIFF_FILE"; do
+for f in "$FINDINGS_FILE" "$IMPL_FILE" "$CARD_FILE" "$DIFF_FILE" "$EPIC_FILE"; do
   [ -z "$f" ] || [ -f "$f" ] || die "file not found: $f" 2
 done
 
@@ -123,6 +124,11 @@ if [ -n "$IMPL_FILE" ]; then
 else
   printf '(none)' > "$TMP/impl"
 fi
+# The epic of a child card (the supervisor's --epic-file): after the card, only when given
+: > "$TMP/epic"
+if [ -n "$EPIC_FILE" ]; then
+  cp "$EPIC_FILE" "$TMP/epic" || die "cannot read epic file"
+fi
 FINDINGS="(none)"
 if [ "$ROUND" -ge 2 ] && [ -n "$FINDINGS_FILE" ]; then
   FINDINGS="$(jq -r '(if type == "array" then . else (.findings // []) end)
@@ -139,9 +145,11 @@ printf '%s' "$FINDINGS" > "$TMP/findings" || die "cannot save previous findings"
 # Substitute once so placeholders appearing in untrusted inputs stay literal.
 jq -n --rawfile tpl "$HERE/providers/evidence-review-prompt.md" \
   --rawfile card "$TMP/card" --rawfile diff "$TMP/diff" --rawfile impl "$TMP/impl" \
-  --rawfile findings "$TMP/findings" --arg config "$CONFIG" --arg round "$ROUND" --arg ref "$REF_SHA" '
+  --rawfile findings "$TMP/findings" --rawfile epic "$TMP/epic" --arg config "$CONFIG" --arg round "$ROUND" \
+  --arg ref "$REF_SHA" '
   {ROUND: $round, REF_SHA: $ref, CONFIG: $config, CARD: $card, DIFF: $diff,
-   IMPL_REPORT: $impl, FINDINGS: $findings} as $v
+   IMPL_REPORT: $impl, FINDINGS: $findings,
+   EPIC: (if $epic == "" then "" else "\nEpic of this card:\n" + ($epic | rtrimstr("\n")) + "\n" end)} as $v
   | ($tpl | split("\n---USER---\n")) as $parts
   | [{role: "system", content: $parts[0]}, {role: "user", content: $parts[1]}]
   | map(.content |= gsub("\\{\\{(?<k>[A-Z_]+)\\}\\}"; $v[.k]))' > "$TMP/messages.json" ||

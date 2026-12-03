@@ -758,6 +758,27 @@ assert_true "premise-remove-outside-base: the checkout stays" test -d "$PREM_PAT
 run_wt premise abc
 assert_exit "premise-non-numeric: exit" 2
 
+# epic <n>: the same detached checkout of the default branch, for the record session
+run_wt epic 12
+assert_exit "epic: exit" 0
+EPIC_PATH="$(jq -r .path <<<"$LAST_OUT" 2>/dev/null)"
+assert_eq "epic: path is <base>/12-epic_record" "$EPIC_PATH" "$BASE/12-epic_record"
+assert_eq "epic: prints the default-branch head" "$(jq -r .head <<<"$LAST_OUT" 2>/dev/null)" "$SHA_C"
+assert_eq "epic: the checkout is at that head" "$(git -C "$EPIC_PATH" rev-parse HEAD 2>/dev/null)" "$SHA_C"
+assert_eq "epic: the checkout is detached" "$(git -C "$EPIC_PATH" symbolic-ref -q HEAD 2>/dev/null || echo detached)" "detached"
+run_wt epic 12
+assert_exit "epic-again: exit" 0
+assert_eq "epic-again: same path" "$(jq -r .path <<<"$LAST_OUT" 2>/dev/null)" "$EPIC_PATH"
+run_wt remove 12 "$EPIC_PATH"
+assert_exit "epic-remove: exit" 0
+assert_false "epic-remove: the checkout is gone" test -e "$EPIC_PATH"
+assert_true "epic-remove: the card's own worktree stays" test -d "$WT12S"
+assert_true "epic-remove: the premise checkout stays" test -d "$PREM_PATH"
+run_wt epic abc
+assert_exit "epic-non-numeric: exit" 2
+run_wt epic 12 extra
+assert_exit "epic-extra-argument: exit" 2
+
 echo "-----------------------------------"
 printf 'passed: %d   failed: %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

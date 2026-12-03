@@ -205,7 +205,7 @@ no_builtin_stages() {
 }
 
 # setup_case <case> [extra YAML appended to the config]
-# premise_check.enabled is written false unless the extra YAML sets the key.
+# premise_check.enabled and epics.record are written false unless the extra YAML sets the key.
 setup_case() {
   REPO="$(mktemp -d)"
   git init -q "$REPO"
@@ -224,6 +224,15 @@ ${3:-}
       *'
 premise_check:'*) ;;
       *) printf 'premise_check:\n  enabled: false\n' ;;
+    esac
+    # recording an epic's merged children is off unless the case turns it on
+    case "
+${2:-}
+${3:-}
+" in
+      *'
+epics:'*) ;;
+      *) printf 'epics:\n  record: false\n' ;;
     esac
     printf '%s\n' "$(no_builtin_stages "${2:-}")"
   } > "$REPO/.fleet-board.yml"
@@ -247,6 +256,30 @@ premise_check:'*) ;;
   CLEANUP_DIRS+=("$REPO")
   CLEANUP_DIRS+=("$FAKE_GH_DIR")
 }
+
+# epic_case [extra YAML]: the ready-start board (card 12, Ready) plus epics E1 and E2 and a Done card 7 of E1
+# with a pr_url; with EPIC_TWO=1 also a Done card 9 of E2. The store is built from the routes once and kept.
+# EPIC_RECORDED=1 records card 7 in E1 first.
+EPIC_SH="$SCRIPT_DIR/../scripts/epic.sh"
+epic_case() {
+  local c src t
+  setup_case ready-start "${1:-}"
+  store_sync || return 1
+  rm -f "$REPO/.fleet-board/.from-routes"
+  c="$REPO/.fleet-board/cards"
+  src="$c/12.json"
+  t="$FAKE_GH_DIR/epic-title.txt"; printf 'An epic' > "$t"
+  ( cd "$REPO" && bash "$EPIC_SH" create --title-file "$t" >/dev/null && bash "$EPIC_SH" create --title-file "$t" >/dev/null ) || return 1
+  jq '.number = 7 | .title = "Done child" | .state = "done" | .epic = 1 | .pr_url = "https://github.com/acme/toy/pull/70"' "$src" > "$c/7.json"
+  if [ "${EPIC_TWO:-}" = 1 ]; then
+    jq '.number = 9 | .title = "Other child" | .state = "done" | .epic = 2 | .pr_url = "https://github.com/acme/toy/pull/90"' "$src" > "$c/9.json"
+  fi
+  if [ "${EPIC_RECORDED:-}" = 1 ]; then
+    printf '{"skipped": "test", "pr": 70}' > "$FAKE_GH_DIR/rec.json"
+    ( cd "$REPO" && bash "$EPIC_SH" record 1 7 "$FAKE_GH_DIR/rec.json" >/dev/null ) || return 1
+  fi
+}
+EPICS_ON="$(printf 'epics:\n  record: true')"
 
 # plan <case> [extra YAML]: set up and run tick-plan.sh
 plan() { setup_case "$@"; run_check "$SCRIPT"; }

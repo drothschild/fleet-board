@@ -17,9 +17,10 @@ jq -nc --arg s "$STATE" --arg p "$PORT" '
     | if ($f | type) == "object" and (["pending","done","failed"] | index($f.draft)) != null
          and (["bug","out_of_scope"] | index($f.kind)) != null and ($f.entry | type) == "object"
          and ($f.from | type) == "number" then $f.draft else null end;
-  [inputs | if type == "object" then {number, title, state, pr_url, followup_draft: followup_draft} else error("not a card") end]
+  def epic_id: .epic | if type == "number" and . == floor and . > 0 then floor else null end;
+  [inputs | if type == "object" then {number, title, state, pr_url, followup_draft: followup_draft, epic: epic_id} else error("not a card") end]
   | [.[] | select(.state == $s)] | sort_by(.number)
-  | map({number, title, url: ("http://127.0.0.1:" + $p + "/cards/" + (.number | tostring)), state, pr_url: (.pr_url // null), followup_draft})' "$@" 2>/dev/null && {
+  | map({number, title, url: ("http://127.0.0.1:" + $p + "/cards/" + (.number | tostring)), state, pr_url: (.pr_url // null), followup_draft, epic})' "$@" 2>/dev/null && {
   # a card whose state is not a string sits in no column: say so on stderr
   jq -r 'select(type == "object" and (.state | type) != "string") | "fleet-board: warning: card #\(.number) has a state that is not a string; it is in no column"' "$@" >&2 2>/dev/null
   exit 0

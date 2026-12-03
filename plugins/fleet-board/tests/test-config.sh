@@ -1121,6 +1121,18 @@ CLEANUP_DIRS+=("$REPO"); run_config "$REPO" premise_check.enabled
 assert_stdout_exact "fb_cfg premise_check.enabled prints true with premise_check: { enabled: true }" "true"
 check_case "premise_check: { enabled: \"yes\" } is refused as a config error" 'premise_check: { enabled: "yes" }' 5 "premise_check.enabled must be true or false"
 
+# epics.record defaults to true and must be a boolean; models.architect_record defaults to sonnet
+REPO="$(printf 'board:\n  repo: a/b\n' | make_inline_repo)"
+CLEANUP_DIRS+=("$REPO"); run_config "$REPO" epics.record
+assert_stdout_exact "fb_cfg epics.record prints true with no config key" "true"
+run_config "$REPO" models.architect_record
+assert_stdout_exact "fb_cfg models.architect_record prints sonnet with no config key" "sonnet"
+REPO="$(printf 'board:\n  repo: a/b\nepics: { record: false }\n' | make_inline_repo)"
+CLEANUP_DIRS+=("$REPO"); run_config "$REPO" epics.record
+assert_stdout_exact "fb_cfg epics.record prints false with epics: { record: false }" "false"
+check_case "epics: { record: \"yes\" } is refused as a config error" 'epics: { record: "yes" }' 5 "epics.record must be true or false"
+check_case "models.architect_record: 5 is refused" 'models: { architect_record: 5 }' 5 "models.architect_record must be a non-empty string"
+
 # followups.auto_ready defaults to bugs and accepts none; followups.auto_ready_cap defaults to 5 and takes a non-negative integer
 REPO="$(printf 'board:\n  repo: a/b\n' | make_inline_repo)"
 CLEANUP_DIRS+=("$REPO"); run_config "$REPO" followups.auto_ready

@@ -339,6 +339,22 @@ def case_the_role_command_for_a_provider_implementor_is_implementor_run(sub):
     assert argv == ['bash', '/plugin/scripts/implementor-run.sh', '12', '/wt', dc.BRANCH], argv
 
 
+def case_a_provider_implementor_is_given_the_epic_as_a_file(sub):
+    b = dc.board_for(sub, config=dict(dc.CONFIG, implementor=dict(PROVIDER)))
+    dc.child_of_epic(b)
+    b.stubs['worktree.sh'] = dc.ok(b.worktree + '\n')
+    dc.fake_plugin(b, 4, '')
+    (b.driver.plugin_dir / 'scripts' / 'implementor-run.sh').write_text(
+        '#!/bin/bash\nprintf "%s\\n" "$@" > "$FAKE_STAGE_DIR/seen"\ncp "$2" "$FAKE_STAGE_DIR/epic.txt"\nexit 4\n')
+    started = dc.begin(b, 'start')
+    assert started.kind == 'session' and started.action.provider == 'codex', (started, b.state.attention)
+    assert dc.wait_for(started).failure == 'provider'
+    seen = (b.fake / 'seen').read_text().splitlines()
+    assert seen[0] == '--epic-file' and seen[2:] == ['12', b.worktree, dc.BRANCH], seen
+    assert (b.fake / 'epic.txt').read_text() == dc.EPIC_TEXT
+    assert dc.epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+
+
 def two_repo_board(sub, home, other):
     """A home board listing acme/other, whose own .fleet-board.yml sets the implementor keys."""
     checkout = dc.Path(tempfile.mkdtemp(dir=sub)).resolve()

@@ -616,6 +616,33 @@ class Failures(LoopCase):
         self.until(lambda: self.b.note().get('action_failures') == 1, what='the exception to be counted')
         self.assertEqual(self.b.note()['last_action_error'], 'TypeError: begin broke')
 
+    def test_an_exception_of_a_record_epic_never_counts_on_the_card(self):
+        # a Done card's action_failures limit would move it to Blocked: a record counts on its epic only
+        self.sup._count_exception(12, 'record_epic', TypeError('record broke'))
+        self.assertFalse(self.b.note().get('action_failures'))
+        failed = [e for e in self.b.state.events if e['type'] == 'action_failed']
+        self.assertEqual([e['payload'].get('action') for e in failed], ['record_epic'])
+        self.sup._count_exception(12, 'start', TypeError('start broke'))
+        self.assertEqual(self.b.note().get('action_failures'), 1, 'any other action still counts')
+
+    def test_a_cancelled_record_epic_neither_notes_nor_moves_the_card(self):
+        from supervisor.state import Action
+        calls = []
+        real = self.sup.run_script
+
+        def spy(root, name, *args, **kw):
+            calls.append((name,) + tuple(str(a) for a in args))
+            return real(root, name, *args, **kw)
+
+        self.sup.run_script = spy
+        self.sup._note_cancelled(Action(card=12, action='record_epic', column='done', role='architect',
+                                        provider='claude', paths=[], started_at=0.0, started_mono=0.0, epic=1))
+        self.assertEqual(calls, [], 'a record never writes the Done card')
+        self.assertIsNone(self.b.note().get('cancelled'))
+        self.sup._note_cancelled(Action(card=12, action='start', column='ready', role='implementor',
+                                        provider='claude', paths=[], started_at=0.0, started_mono=0.0))
+        self.assertEqual(self.b.note()['cancelled']['action'], 'start', 'any other action is still noted')
+
     def test_the_signal_handler_never_touches_the_wake_event(self):
         self.sup._wake = mock.Mock()
         self.sup.on_signal(signal.SIGTERM)
@@ -1114,6 +1141,17 @@ class ReadOnlyScope(LoopCase):
                               'stage': None}])
         finally:
             self.sup.state.active.pop(77, None)
+
+    def test_a_running_claim_carries_its_epic(self):
+        from supervisor.state import Action
+        self.sup.state.active[78] = Action(card=78, action='record_epic', column='done', role=None,
+                                           provider='claude', paths=[], started_at=0.0, started_mono=0.0, epic=1)
+        try:
+            self.assertEqual(self.sup._active_claims(),
+                             [{'number': 78, 'provider': 'claude', 'paths': [], 'action': 'record_epic',
+                              'stage': None, 'epic': 1}])
+        finally:
+            self.sup.state.active.pop(78, None)
 
 
 class StackedAncestors(LoopCase):

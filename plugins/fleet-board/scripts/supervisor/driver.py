@@ -83,11 +83,11 @@ SCRIPT_ACTIONS = frozenset((
     'file_pending', 'rerun_checks', 'checks_failed', 'skip_no_acceptance', 'skip_card_lint', 'wait', 'skip',
 ))
 ROLE_ACTIONS = frozenset(('start', 'continue_implementor', 'start_review', 'review', 'review_stage', 'fix',
-                          'after_merge', 'merge_refusal', 'check_premise', 'draft_followup'))
+                          'after_merge', 'merge_refusal', 'check_premise', 'draft_followup', 'record_epic'))
 _ROLE_OF = {'start': 'implementor', 'continue_implementor': 'implementor', 'start_review': 'reviewer',
             'review': 'reviewer', 'review_stage': 'stage-reviewer', 'fix': 'fixer',
             'after_merge': 'merger', 'merge_refusal': 'merger', 'check_premise': 'checker',
-            'draft_followup': 'checker'}
+            'draft_followup': 'checker', 'record_epic': 'architect'}
 # begin_merger's mode (the lane's outcome kind, or the report mode itself) -> the card action
 _MERGER_ACTION = {'merged': 'after_merge', 'after_merge': 'after_merge', 'refused': 'merge_refusal',
                   'refusal': 'merge_refusal'}
@@ -98,7 +98,8 @@ _SCRIPT_RUNNERS = ('stage-review', 'evidence-review')
 _RUNNER_MARGIN = 300   # seconds past implementor-run.sh's own timeout, for its post-run check, before it is killed
 _STOP_CHECK_GRACE = 120   # at least this long from the TERM of a provider implementor to its KILL, for the same check
 _UNCOUNTED = frozenset(('wait', 'skip'))
-_FLAGS = frozenset(('--all', '--qa-summary', '--role', '--commits-since-review', '--mode', '--by', '--sha', '--pass', '-'))
+_FLAGS = frozenset(('--all', '--qa-summary', '--role', '--commits-since-review', '--mode', '--by', '--sha', '--pass',
+                    '--design-file', '--expect-rev', '-'))
 _FIXED_BEFORE = ('backlog', 'ready', 'in_progress', 'in_review')
 _MERGING = ('merging',)
 _FIXED_AFTER = ('human_qa', 'blocked', 'done', 'wont_do')
@@ -116,6 +117,10 @@ _NO_PROGRESS = re.compile(r'no progress after (\d+) attempts?: (.*)', re.S)
 _RESET = {'action_failures': 0, 'last_action_error': None}
 _REVIEW_LOOP = 'review loop:'   # the planner's reason prefix for a block at an unchanged head (tick-plan.sh)
 CHECK_INSTRUCTIONS = Path(__file__).resolve().parent / 'defaults' / 'premise-check-prompt.md'
+RECORD_INSTRUCTIONS = Path(__file__).resolve().parent / 'defaults' / 'epic-record-prompt.md'
+_PR_URL = re.compile(r'^https?://([A-Za-z0-9.-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pull/([1-9][0-9]{0,9})/?$')
+_RECORD_STATES = ('backlog', 'ready')   # the siblings a record may mark for a recheck: not started, no pull request
+_UNRECORDED_AFTER = 3   # record failures of one card before the epic logs it as unrecorded
 _CHECK_FAILED = 'premise check failed: %s; move the card to Ready to start it without a check'
 _CHECK_FAILED_PREFIX = 'premise check failed: '
 _PREMISE_UNSETTLED = 'Waiting for a person: the premise check could not settle this card.'
@@ -525,19 +530,23 @@ def _parse_time(text):
     return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
 
 
+# `epic` comes last wherever it appears: an epic's intent and design are Markdown that may hold any `## ` heading
 _SECTIONS = {
     'implementor': ('number', 'title', 'body', 'acceptance', 'open_cards', 'project_rules', 'worktree', 'branch', 'note', 'config',
-                    'scripts'),
+                    'scripts', 'epic'),
     'reviewer': ('number', 'body', 'acceptance', 'open_cards', 'pr', 'diff', 'report', 'worktree', 'config', 'round',
-                 'prev_sha', 'findings', 'scripts'),
+                 'prev_sha', 'findings', 'scripts', 'epic'),
     'fixer': ('number', 'title', 'body', 'acceptance', 'open_cards', 'pr', 'worktree', 'findings', 'config',
-              'scripts'),
+              'scripts', 'epic'),
     'stage-reviewer': ('number', 'body', 'acceptance', 'pr', 'diff', 'report', 'worktree', 'config', 'stage_name',
                        'brief', 'round', 'prev_sha', 'findings', 'scripts', 'post'),
     'checker': ('number', 'title', 'body', 'acceptance', 'mode', 'open_cards', 'entry', 'filed_by', 'all_cards',
-                'checkout', 'scripts', 'instructions', 'working_rules', 'config'),
+                'checkout', 'scripts', 'instructions', 'working_rules', 'config', 'epic'),
     'merger': ('number', 'title', 'pr', 'mode', 'pr_head', 'merge_commit', 'refusal', 'persona', 'persona_hash', 'config',
                'scripts'),
+    # the paths first: the card, the reports and the design are Markdown that may hold any `## ` heading
+    'architect': ('number', 'mode', 'design_out', 'checkout', 'title', 'body', 'acceptance', 'pull_request', 'reports',
+                  'epic_intent', 'epic_design', 'epic_log', 'siblings', 'scripts', 'instructions', 'config'),
 }
 _LABELS = {
     'number': 'Card number', 'title': 'Card title', 'body': 'Card body', 'acceptance': 'Acceptance',
@@ -549,6 +558,8 @@ _LABELS = {
     'entry': 'Follow-up entry', 'filed_by': 'Filed by card', 'all_cards': 'Every card on the board',
     'checkout': 'Checkout', 'instructions': 'Instructions', 'working_rules': "Planner's working rules",
     'refusal': 'Refusal', 'persona': 'Persona', 'project_rules': 'Project rules', 'persona_hash': 'Persona hash',
+    'pull_request': 'Pull request', 'reports': 'Role reports', 'epic_intent': 'Epic intent', 'epic_design': 'Epic design',
+    'epic_log': 'Epic log', 'siblings': 'Sibling cards', 'design_out': 'Design out', 'epic': 'Epic',
 }
 DIFF_FILE_LINES = 1500
 
@@ -778,6 +789,7 @@ class CardDriver:
                         started_at=self.clock(), started_mono=time.monotonic(),
                         stage=(row['stage'].get('name') if isinstance(row.get('stage'), dict) else row.get('stage')),
                         review_pass=row.get('pass') if _posint(row.get('pass')) else None,
+                        epic=row.get('epic') if _posint(row.get('epic')) else None,
                         kind='role' if action_name in ROLE_ACTIONS else 'script')
         if not _posint(number):
             self.state.event('action_failed', card=number, action=action_name, error='invalid number: %s' % (number,))
@@ -830,6 +842,9 @@ class CardDriver:
         return _CHECK_FAILED % (_first_line(message) or 'the check ended without a verdict')
 
     def _failed(self, ctx, action_name, message):
+        if action_name == 'record_epic':
+            self.state.event('action_failed', card=ctx.n, action=action_name, error=message)
+            return self._record_failed(ctx, message)
         if action_name == 'check_premise':
             message = self._check_failure(message)
             self.state.count_premise('failed')
@@ -974,7 +989,8 @@ class CardDriver:
                       'mode': run.mode, 'checkout': path,
                       'scripts': str(self.plugin_dir / 'scripts'),
                       'instructions': CHECK_INSTRUCTIONS.read_text(errors='replace'),
-                      'working_rules': working_rules, 'config': json.dumps(c.config, indent=2, sort_keys=True)}
+                      'working_rules': working_rules, 'config': json.dumps(c.config, indent=2, sort_keys=True),
+                      'epic': self._epic_text(c, card, log=True)}
             if mode == 'draft':
                 inputs.update(entry=record['entry'], filed_by=record.get('from'),
                               all_cards=self._open_cards(c, with_state=True, closed=True))
@@ -987,6 +1003,200 @@ class CardDriver:
             self._remove_checkout(c, path)
             raise
         return 'session'
+
+    def _do_record_epic(self, c):
+        """Record a merged child of an epic: read its pull request, then run the record session in a throwaway
+        checkout of the default branch. A closed pull request is logged as skipped with no session; an open or
+        unreadable one writes nothing and is planned again."""
+        epic = c.row.get('epic')
+        if not _posint(epic):
+            raise _Fail('record_epic names no epic: %r' % (epic,))
+        m = _PR_URL.match(str(c.row.get('pr_url') or ''))
+        if not m:
+            raise _Fail('C%d has no pull request link to record' % c.n)
+        repo, pr = m.group(1), int(m.group(2))
+        got = self.gh(self.root, 'pr', 'view', str(pr), '--repo', repo, '--json', 'state,mergeCommit')
+        data = _json(got.stdout) if not got.timed_out and got.rc == 0 else None
+        if not isinstance(data, dict) or not isinstance(data.get('state'), str):
+            why = 'timed out' if got.timed_out else _first_line(got.stderr) or 'no JSON'
+            self.state.event('epic', card=c.n, message='E%d: C%d not recorded this cycle: pull request #%d could not '
+                                                       'be read (%s)' % (epic, c.n, pr, why))
+            return None
+        if data['state'] == 'CLOSED':
+            c.step('epic.sh', 'record', epic, c.n, c._file({'skipped': 'pull request was closed without merging', 'pr': pr}))
+            self.state.event('epic', card=c.n, message='E%d: C%d skipped: pull request #%d was closed without '
+                                                       'merging' % (epic, c.n, pr))
+            return None
+        if data['state'] != 'MERGED':
+            self.state.event('epic', card=c.n, message='E%d: C%d not recorded this cycle: pull request #%d is %s'
+                                                       % (epic, c.n, pr, _first_line(data['state'].lower())))
+            return None
+        merge = (data.get('mergeCommit') or {}).get('oid') if isinstance(data.get('mergeCommit'), dict) else None
+        merge = merge if isinstance(merge, str) and re.fullmatch(r'[0-9a-f]{40}', merge) else None
+        view = _json(c.step('epic.sh', 'read', epic).stdout)
+        rev = view.get('design_rev') if isinstance(view, dict) else None
+        if not (isinstance(rev, int) and not isinstance(rev, bool) and rev >= 0):
+            raise _Fail('epic.sh read printed no epic E%d' % epic)
+        card = self._read_card(c)
+        siblings, sibling_text = self._record_siblings(c, view)
+        out = _json(c.step('worktree.sh', 'epic', c.n).stdout)
+        path = out.get('path') if isinstance(out, dict) else None
+        head = out.get('head') if isinstance(out, dict) else None
+        if not (isinstance(path, str) and os.path.isabs(path) and isinstance(head, str)
+                and re.fullmatch(r'[0-9a-f]{40}', head)):
+            raise _Fail('worktree.sh epic printed an unexpected result')
+        design_out = self.log_dir / 'epic-record' / ('%d-%d.md' % (c.n, int(self.clock() * 1000)))
+        try:
+            dispatch = resolver.resolve(c.config, c.row)
+            if dispatch is None or dispatch.runner != 'claude':
+                raise _Fail('record_epic names no session')
+            if dispatch.model is not None and not (isinstance(dispatch.model, str) and _NAME.fullmatch(dispatch.model)):
+                raise _Invalid('model', dispatch.model)
+            design_out.parent.mkdir(parents=True, exist_ok=True)
+            run = _Run(c, c.action, dispatch, 'architect', '', mode='record', head=head, checkout=path, epic=epic,
+                       rev=rev, pr=pr, merge_commit=merge, siblings=siblings, design_out=str(design_out),
+                       guard={'.fleet-board.yml': self._hash(self.root / '.fleet-board.yml')})
+            inputs = {'number': c.n, 'title': card.get('title'), 'body': card.get('body'),
+                      'acceptance': ''.join('%d. %s\n' % (i, a) for i, a in enumerate(card.get('acceptance') or [], 1))
+                      or 'none',
+                      'mode': 'record',
+                      'pull_request': '#%d, merged as %s' % (pr, merge or 'an unknown commit'),
+                      'reports': self._role_reports(card),
+                      'epic_intent': 'E%d: %s\n\n%s' % (epic, _first_line(str(view.get('title') or '')),
+                                                       view.get('intent') or 'none'),
+                      'epic_design': 'revision %d\n\n%s' % (rev, view.get('design') or 'none'),
+                      'epic_log': self._epic_log_text(view.get('log')),
+                      'siblings': sibling_text, 'design_out': str(design_out), 'checkout': path,
+                      'scripts': str(self.plugin_dir / 'scripts'),
+                      'instructions': RECORD_INSTRUCTIONS.read_text(errors='replace'),
+                      'config': json.dumps(c.config, indent=2, sort_keys=True)}
+            run.prompt = run.base_prompt = role_prompt('architect', inputs, c.tmp)
+            run.attempts_before = None
+            self._launch(run)
+        except BaseException:
+            self._remove_checkout(c, path)
+            self._drop_design_out(str(design_out))
+            raise
+        return 'session'
+
+    @staticmethod
+    def _drop_design_out(path):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _role_reports(card):
+        """Every role report on the card (a comment with `## Status` and a VERIFIED: line), oldest first, each
+        under its author line."""
+        out = []
+        for comment in card.get('comments') or []:
+            body = comment.get('body') if isinstance(comment, dict) else None
+            if isinstance(body, str) and re.search(r'(?m)^## Status', body) and re.search(r'(?m)^VERIFIED:', body):
+                out.append('From %s at %s:\n%s' % (_first_line(str(comment.get('author') or 'unknown')),
+                                                    _first_line(str(comment.get('created_at') or 'an unknown time')),
+                                                    body.strip('\n')))
+        return '\n\n'.join(out) or 'none'
+
+    @staticmethod
+    def _epic_log_text(log):
+        lines = []
+        for entry in log if isinstance(log, list) else []:
+            if not isinstance(entry, dict) or not _posint(entry.get('card')):
+                continue
+            if entry.get('skipped'):
+                lines.append('C%d: skipped: %s' % (entry['card'], _first_line(str(entry['skipped']))))
+            elif entry.get('unrecorded'):
+                lines.append('C%d: not recorded' % entry['card'])
+            else:
+                lines.append('C%d: %s' % (entry['card'], _first_line(str(entry.get('built') or ''))))
+                lines += ['  - decision: %s' % _first_line(str(d)) for d in entry.get('decisions') or []]
+                lines += ['  - departure: %s' % _first_line(str(d)) for d in entry.get('departures') or []]
+        return '\n'.join(lines) or 'none'
+
+    def _record_siblings(self, c, view):
+        """The epic's children that have not started (Backlog or Ready, no pull request), as a set of numbers and as
+        the prompt text: `C<n> <state> <title>`, its Scope and its numbered acceptance."""
+        numbers, blocks = set(), []
+        for child in view.get('children') or []:
+            n = child.get('number') if isinstance(child, dict) else None
+            if not _posint(n) or n == c.n or child.get('state') not in _RECORD_STATES or child.get('pr_url'):
+                continue
+            card = self._premise_card(c, n)
+            if card is None or card.get('state') not in _RECORD_STATES or card.get('pr_url'):
+                continue
+            numbers.add(n)
+            acceptance = ''.join('%d. %s\n' % (i, a) for i, a in enumerate(card.get('acceptance') or [], 1)) or 'none\n'
+            blocks.append('C%d %s %s\nScope:\n%s\nAcceptance:\n%s' % (
+                n, card.get('state'), _first_line(str(card.get('title') or '')),
+                self._scope_section(card.get('body')) or 'none', acceptance.rstrip('\n')))
+        return numbers, '\n\n'.join(blocks) or 'none'
+
+    def _settle_epic(self, c, run, parsed):
+        """Write the record: post the report, then one `epic.sh record` (with the revised design when there is one,
+        refused when the design moved since launch), then mark each affected sibling for a recheck. Its follow-up
+        lines are ignored: a record files nothing. A failure here counts on the epic (_failed)."""
+        try:
+            c.comment(Path(run.report_file).read_text())
+        except (OSError, _Fail) as exc:
+            c.warn('record report not posted: %s' % exc)
+        record = {'pr': run.pr, 'merge_commit': run.merge_commit, 'built': parsed.get('built') or '',
+                  'decisions': parsed.get('decisions') or [], 'departures': parsed.get('departures') or [],
+                  'intent': parsed.get('intent')}
+        args = [run.epic, c.n, c._file(record), '--expect-rev', run.rev]
+        revised = parsed.get('design') == 'revised'
+        if revised:
+            design = Path(run.design_out)
+            if not (design.is_file() and design.stat().st_size > 0):
+                raise _Fail('the report says the design is revised, but %s is missing or empty' % design)
+            args += ['--design-file', str(design)]
+        c.step('epic.sh', 'record', *args)
+        self.state.event('epic', card=c.n, message='E%d: C%d recorded%s' % (
+            run.epic, c.n, ' (design revision %d)' % (run.rev + 1) if revised else ''))
+        for m in parsed.get('affects') or []:
+            try:   # the record is written: a failed read leaves this sibling alone, never fails the record
+                now = self._premise_card(c, m) if m in run.siblings else None
+            except _Fail as exc:
+                c.warn('could not read C%d to mark it for a recheck: %s' % (m, exc))
+                continue
+            if now is not None and (now.get('state') not in _RECORD_STATES or now.get('pr_url')):
+                self.state.event('epic', card=c.n, message='E%d: C%d started while the record ran; its premise is '
+                                                           'left alone' % (run.epic, m))
+                continue
+            if m not in run.siblings or now is None:
+                self.state.event('epic', card=c.n, message='E%d: C%d is not a sibling that has not started; its '
+                                                           'premise is left alone' % (run.epic, m))
+                continue
+            got = c.soft('premise.sh', 'clear', m)
+            if got.timed_out or got.rc != 0:
+                c.warn('could not mark C%d for a recheck: %s' % (
+                    m, 'timed out' if got.timed_out else _first_line(got.stderr) or 'exit %d' % got.rc))
+                continue
+            self.state.event('epic', card=c.n, message='E%d: C%d will be checked before it starts' % (run.epic, m))
+
+    def _record_failed(self, c, message):
+        """One more failure of this card's record, on the epic's own counter; at the third the epic logs the card
+        as unrecorded, which stops it being planned. The card's note, column and action_failures are never touched."""
+        epic = c.row.get('epic')
+        if not _posint(epic):
+            return
+        got = c.soft('epic.sh', 'fail', epic, c.n)
+        count = got.stdout.strip() if not got.timed_out and got.rc == 0 else ''
+        if not count.isdigit():
+            c.warn('could not count the record failure of C%d on E%d: %s' % (
+                c.n, epic, 'timed out' if got.timed_out else _first_line(got.stderr) or 'exit %d' % got.rc))
+            return
+        if int(count) < _UNRECORDED_AFTER:
+            return
+        m = _PR_URL.match(str(c.row.get('pr_url') or ''))
+        unrecorded = c.soft('epic.sh', 'record', epic, c.n, c._file({'unrecorded': True, 'pr': int(m.group(2)) if m else None}))
+        if unrecorded.timed_out or unrecorded.rc != 0:
+            c.warn('could not log C%d as unrecorded in E%d: %s' % (
+                c.n, epic, 'timed out' if unrecorded.timed_out else _first_line(unrecorded.stderr) or 'exit %d' % unrecorded.rc))
+            return
+        self.state.event('epic', card=c.n, message='E%d: C%d not recorded: the record session failed %s times'
+                                                   % (epic, c.n, count))
 
     @staticmethod
     def _card_digest(card):
@@ -1094,6 +1304,7 @@ class CardDriver:
                    stage=stage if stage is None else self._stage_name(stage))
         note = c.note()
         card = self._read_card(c)
+        epic = self._epic_text(c, card) if role in ('implementor', 'reviewer', 'fixer') else None
         inputs = {'number': c.n, 'title': card.get('title'), 'body': card.get('body'),
                   'acceptance': ''.join('- %s\n' % a for a in card.get('acceptance') or []) or 'none',
                   'config': json.dumps(c.checkout()[1], indent=2, sort_keys=True), 'scripts': str(self.plugin_dir / 'scripts')}
@@ -1117,11 +1328,35 @@ class CardDriver:
         else:
             self._review_inputs(c, run, note, card, inputs)
         if not run.script:
+            inputs['epic'] = epic
             run.prompt = run.base_prompt = role_prompt(role, inputs, c.tmp)
+        elif epic is not None:
+            # a provider script builds its own prompt: it is given the section's text as a file
+            run.stage_args = ['--epic-file', c._file(epic)] + run.stage_args
         run.attempts_before = c.attempts_before if role == 'implementor' else None
         run.guard = self._role_snapshot(card)
         self._launch(run)
         return 'session'
+
+    def _epic_text(self, c, card, log=False):
+        """The `Epic` section of a child card's prompt, read once per dispatch: `E<id>: <title>`, the intent and
+        the design at its revision, and with `log` the as-built log. None for a card with no epic, and for one whose
+        epic cannot be read (one event; the action goes on without it)."""
+        epic = card.get('epic')
+        if not _posint(epic):
+            return None
+        got = c.soft('epic.sh', 'read', epic)
+        view = _json(got.stdout) if not got.timed_out and got.rc == 0 else None
+        rev = view.get('design_rev') if isinstance(view, dict) else None
+        if not (isinstance(rev, int) and not isinstance(rev, bool) and rev >= 0):
+            self.state.event('epic', card=c.n, message='E%d could not be read for C%d' % (epic, c.n))
+            return None
+        text = 'E%d: %s\n\n### Intent\n%s\n\n### Design (revision %d)\n%s' % (
+            epic, _first_line(str(view.get('title') or '')), str(view.get('intent') or '').strip('\n') or 'none',
+            rev, str(view.get('design') or '').strip('\n') or 'none')
+        if log:
+            text += '\n\n### As-built log\n' + self._epic_log_text(view.get('log'))
+        return text
 
     def _role_attention(self, c, role, reason):
         """Hold the card for a person: note.role_guard stops the planner until it is cleared."""
@@ -1393,8 +1628,10 @@ class CardDriver:
 
     def _release(self, run):
         self._runs.pop(id(run.action), None)
-        if run.role == 'checker' and getattr(run, 'checkout', None):
+        if run.role in ('checker', 'architect') and getattr(run, 'checkout', None):
             self._remove_checkout(run.c, run.checkout)
+        if getattr(run, 'design_out', None):
+            self._drop_design_out(run.design_out)
         if run.action in self.state.actions_for(run.c.n):
             self.state.end(run.c.n, run.action)
         shutil.rmtree(run.c.tmp, ignore_errors=True)
@@ -1490,6 +1727,10 @@ class CardDriver:
 
     def _rejected_twice(self, run, lines, message):
         c = run.c
+        if run.role == 'architect':
+            self.state.event('action_failed', card=c.n, action=c.row['action'], error=message)
+            self._record_failed(c, message)
+            return Outcome(c.n, False, False, None)
         if run.role == 'checker' and run.mode == 'check':
             message = self._check_failure(message)
             self.state.count_premise('failed')
@@ -1516,7 +1757,7 @@ class CardDriver:
     def _check(self, run, report, allow, script=None):
         c = run.c
         flags = self._commits_since_review(run) if script is None else []
-        if run.role in ('merger', 'checker'):
+        if run.role in ('merger', 'checker', 'architect'):
             flags = ['--mode', run.mode]
         result = c.soft('parse-report.sh', '--role', run.role, *(flags + [report]))
         if result.timed_out:
@@ -1565,6 +1806,8 @@ class CardDriver:
             return self._apply_merger(run, parsed)
         if role == 'checker':
             return (self._settle_draft if run.mode == 'draft' else self._settle_premise)(c, run, parsed)
+        if role == 'architect':
+            return self._settle_epic(c, run, parsed)
         note = c.note()
         patch = {'last_verified': (parsed.get('verified') or {}).get('line')}
         final = dict(_RESET)
@@ -2287,7 +2530,10 @@ class CardDriver:
             return None
         reason = '%s session changed %s' % (run.role, ', '.join(changed))
         self.state.pause(reason)
-        if run.role == 'merger':
+        if run.role == 'architect':
+            # a record never writes the Done card's note: the pause and the event are for a person
+            self.state.event('attention', card=c.n, role=run.role, reason=reason)
+        elif run.role == 'merger':
             self._merger_attention(c, run.mode, reason, run.head)
         else:
             c.merge(dict(_RESET, role_guard={'role': run.role, 'status': 'attention', 'reason': reason}))

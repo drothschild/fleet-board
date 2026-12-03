@@ -181,6 +181,20 @@ check "board path (no --card-file) exits 0" test "$rc" = 0
 check "board path prompt has the Acceptance heading" grep -Fxq '## Acceptance' "$FAKE_REVIEWER_DIR/prompt.1"
 check "board path prompt has the acceptance item from the field" grep -Fxq -- '- behavior' "$FAKE_REVIEWER_DIR/prompt.1"
 
+# the epic of a child card reaches the prompt after the card; without --epic-file there is none
+setup
+printf 'E1: Calculator\n\n### Intent\nA calculator.\n' > "$TMP/epic"
+run --no-post --epic-file "$TMP/epic"
+check "--epic-file: exits 0" test "$rc" = 0
+check "--epic-file: the prompt names the epic" grep -Fxq 'Epic of this card:' "$FAKE_REVIEWER_DIR/prompt.1"
+check "--epic-file: the prompt holds the file" grep -Fxq 'E1: Calculator' "$FAKE_REVIEWER_DIR/prompt.1"
+setup
+run --no-post
+check "without --epic-file the prompt has no epic" test "$(grep -Fxc 'Epic of this card:' "$FAKE_REVIEWER_DIR/prompt.1")" = 0
+setup
+run --no-post --epic-file "$TMP/no-such-epic"
+check "--epic-file naming no file exits 2" test "$rc" = 2
+
 setup
 printf 'write %s/feature\nreply good\n' "$PWD" > "$FAKE_REVIEWER_SCRIPT.1"
 run

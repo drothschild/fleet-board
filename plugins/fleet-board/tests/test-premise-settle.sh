@@ -104,6 +104,15 @@ settle "$REPO" approve "$N2" >/dev/null 2>&1
 eq "approve a body with no Scope: exit 0" "$?" 0
 eq "approve a body with no Scope: gains the section" "$(jq -r '.body | contains("## Scope") and contains("src/new.js") and contains("no scope here")' "$(cardf "$REPO" "$N2")")" true
 
+# a card an epic's record marked for a recheck: the approved stamp removes the mark
+NR="$(mkcard "$REPO" "flagged" blocked)"
+jq '.premise = null | .premise_recheck = true' "$(cardf "$REPO" "$NR")" > "$WORK/t" && mv "$WORK/t" "$(cardf "$REPO" "$NR")"
+settle "$REPO" propose "$NR" "$REWRITE" >/dev/null 2>&1
+settle "$REPO" approve "$NR" >/dev/null 2>&1
+eq "approve of a flagged card: exit 0" "$?" 0
+eq "approve of a flagged card: stamp by approve" "$(jq -r .premise.by "$(cardf "$REPO" "$NR")")" approve
+eq "approve of a flagged card: premise_recheck removed" "$(jq -r 'has("premise_recheck")' "$(cardf "$REPO" "$NR")")" false
+
 echo "Test: approve refusals"
 snap() { jq -S 'del(.updated_at)' "$(cardf "$REPO" "$1")"; }
 N3="$(mkcard "$REPO" "ready card" ready)"
@@ -187,6 +196,139 @@ jq -n --arg h "$PROP_HEAD" '{kind: "demolish", scope: "- `src/x.js`", acceptance
 settle "$REPO2" propose "$P" "$WORK/bad-kind.json" >/dev/null 2>&1
 eq "propose with an unknown kind: exit 2" "$?" 2
 eq "propose refused: nothing written" "$(jq -S 'del(.updated_at)' "$(cardf "$REPO2" "$P")")" "$S"
+
+echo "Test: a proposal from the Architect"
+REPO3="$(mkrepo r3)"
+arch() { # <file> <from or -> [<source>]: the rewrite proposal with a source (and from, unless -)
+  jq --arg from "$2" --arg src "${3:-architect}" '.source = $src | .summary = "from the architect" | if $from == "-" then . else .from = $from end' "$REWRITE" > "$1"
+}
+arch "$WORK/arch-backlog.json" backlog
+arch "$WORK/arch-ready.json" ready
+snap3() { jq -S 'del(.updated_at)' "$(cardf "$REPO3" "$1")"; }
+
+A="$(mkcard "$REPO3" "architect keeps source" blocked)"
+settle "$REPO3" propose "$A" "$WORK/arch-backlog.json" >/dev/null 2>&1
+eq "propose keeps the source: exit 0" "$?" 0
+eq "propose keeps the source: source and from" "$(jq -c '[.proposal.source, .proposal.from]' "$(cardf "$REPO3" "$A")")" '["architect","backlog"]'
+eq "propose keeps the source: the rest as a rewrite" "$(jq -c '[.proposal.kind, .proposal.head, (.proposal.at | length > 0)]' "$(cardf "$REPO3" "$A")")" "[\"rewrite\",\"$PROP_HEAD\",true]"
+
+B="$(mkcard "$REPO3" "no source" blocked)"
+settle "$REPO3" propose "$B" "$REWRITE" >/dev/null 2>&1
+eq "propose without a source: no source and no from key" "$(jq -c '.proposal | [has("source"), has("from")]' "$(cardf "$REPO3" "$B")")" '[false,false]'
+
+P3="$(mkcard "$REPO3" "bad architect proposals" blocked)"
+S="$(snap3 "$P3")"
+jq --arg from backlog '.from = $from' "$REWRITE" > "$WORK/from-only.json"
+OUT="$(settle "$REPO3" propose "$P3" "$WORK/from-only.json" 2>&1)"; RC=$?
+eq "propose, from without source: exit 2" "$RC" 2
+eq "propose, from without source: the reason" "$(printf '%s' "$OUT" | grep -c 'from needs source architect')" 1
+arch "$WORK/someone.json" backlog someone
+settle "$REPO3" propose "$P3" "$WORK/someone.json" >/dev/null 2>&1
+eq "propose, unknown source: exit 2" "$?" 2
+arch "$WORK/from-done.json" done
+settle "$REPO3" propose "$P3" "$WORK/from-done.json" >/dev/null 2>&1
+eq "propose, bad from: exit 2" "$?" 2
+arch "$WORK/no-from.json" -
+settle "$REPO3" propose "$P3" "$WORK/no-from.json" >/dev/null 2>&1
+eq "propose, architect without from: exit 2" "$?" 2
+jq '.source = "architect" | .from = "backlog"' "$CLOSE" > "$WORK/arch-close.json"
+settle "$REPO3" propose "$P3" "$WORK/arch-close.json" >/dev/null 2>&1
+eq "propose, architect close proposal: exit 2" "$?" 2
+eq "propose, architect refusals: nothing written" "$(snap3 "$P3")" "$S"
+
+C="$(mkcard "$REPO3" "premise first" blocked)"
+settle "$REPO3" propose "$C" "$REWRITE" >/dev/null 2>&1
+S="$(snap3 "$C")"
+OUT="$(settle "$REPO3" propose "$C" "$WORK/arch-backlog.json" 2>&1)"; RC=$?
+eq "propose over a premise one: exit 1" "$RC" 1
+eq "propose over a premise one: message" "$OUT" "card C$C already has a premise-check proposal"
+eq "propose over a premise one: the stored proposal unchanged" "$(snap3 "$C")" "$S"
+
+CC="$(mkcard "$REPO3" "premise close first" blocked)"
+settle "$REPO3" propose "$CC" "$CLOSE" >/dev/null 2>&1
+S="$(snap3 "$CC")"
+settle "$REPO3" propose "$CC" "$WORK/arch-backlog.json" >/dev/null 2>&1
+eq "propose over a premise close one: exit 1" "$?" 1
+eq "propose over a premise close one: the close proposal unchanged" "$(snap3 "$CC")" "$S"
+
+D="$(mkcard "$REPO3" "architect twice" blocked)"
+settle "$REPO3" propose "$D" "$WORK/arch-backlog.json" >/dev/null 2>&1
+settle "$REPO3" propose "$D" "$WORK/arch-ready.json" >/dev/null 2>&1
+eq "propose replaces its own: exit 0" "$?" 0
+eq "propose replaces its own: the second is stored" "$(jq -r .proposal.from "$(cardf "$REPO3" "$D")")" ready
+
+E="$(mkcard "$REPO3" "architect back to backlog" blocked)"
+jq '.blocked_by = [1]' "$(cardf "$REPO3" "$E")" > "$WORK/t" && mv "$WORK/t" "$(cardf "$REPO3" "$E")"
+settle "$REPO3" propose "$E" "$WORK/arch-backlog.json" >/dev/null 2>&1
+settle "$REPO3" approve "$E" >/dev/null 2>&1
+eq "approve returns to backlog: exit 0" "$?" 0
+F="$(cardf "$REPO3" "$E")"
+eq "approve returns to backlog: state" "$(jq -r .state "$F")" backlog
+eq "approve returns to backlog: acceptance replaced" "$(jq -c .acceptance "$F")" '["new item one","new item two"]'
+eq "approve returns to backlog: Scope replaced" "$(jq -r '.body | contains("src/new.js") and (contains("src/a.js") | not)' "$F")" true
+eq "approve returns to backlog: blocked_by kept" "$(jq -c .blocked_by "$F")" '[1]'
+eq "approve returns to backlog: stamp by approve" "$(jq -c '[.premise.by, .premise.sha]' "$F")" "[\"approve\",\"$PROP_HEAD\"]"
+eq "approve returns to backlog: proposal null" "$(jq -c .proposal "$F")" null
+
+G="$(mkcard "$REPO3" "architect back to ready" blocked)"
+settle "$REPO3" propose "$G" "$WORK/arch-ready.json" >/dev/null 2>&1
+settle "$REPO3" approve "$G" >/dev/null 2>&1
+eq "approve returns to ready: state" "$(jq -r .state "$(cardf "$REPO3" "$G")")" ready
+
+H="$(mkcard "$REPO3" "premise approve" blocked)"
+settle "$REPO3" propose "$H" "$REWRITE" >/dev/null 2>&1
+settle "$REPO3" approve "$H" >/dev/null 2>&1
+eq "approve, premise proposal: state ready" "$(jq -r .state "$(cardf "$REPO3" "$H")")" ready
+
+REPO4="$(mkrepo r4)"
+J="$(mkcard "$REPO4" "architect reject" blocked)"
+settle "$REPO4" propose "$J" "$WORK/arch-backlog.json" >/dev/null 2>&1
+PREM="$(jq -c .premise "$(cardf "$REPO4" "$J")")"
+settle "$REPO4" reject "$J" >/dev/null 2>&1
+eq "reject returns it: exit 0" "$?" 0
+eq "reject returns it: state backlog" "$(jq -r .state "$(cardf "$REPO4" "$J")")" backlog
+eq "reject returns it: proposal null" "$(jq -c .proposal "$(cardf "$REPO4" "$J")")" null
+eq "reject returns it: one rejected line" "$(decisions "$REPO4")" '["rejected"]'
+eq "reject returns it: the stamp unchanged" "$(jq -c .premise "$(cardf "$REPO4" "$J")")" "$PREM"
+
+L="$(mkcard "$REPO4" "premise reject" blocked)"
+settle "$REPO4" propose "$L" "$REWRITE" >/dev/null 2>&1
+settle "$REPO4" reject "$L" >/dev/null 2>&1
+eq "reject, premise proposal: state stays blocked" "$(jq -r .state "$(cardf "$REPO4" "$L")")" blocked
+
+V="$(mkcard "$REPO4" "premise twice" blocked)"
+settle "$REPO4" propose "$V" "$REWRITE" >/dev/null 2>&1
+jq '.summary = "second check"' "$REWRITE" > "$WORK/rewrite2.json"
+settle "$REPO4" propose "$V" "$WORK/rewrite2.json" >/dev/null 2>&1
+eq "a premise proposal over a premise one: exit 0" "$?" 0
+eq "a premise proposal over a premise one: the second is stored" "$(jq -r .proposal.summary "$(cardf "$REPO4" "$V")")" "second check"
+
+jq '.from = "backlog"' "$CLOSE" > "$WORK/close-from.json"
+W="$(mkcard "$REPO4" "close with from" blocked)"
+settle "$REPO4" propose "$W" "$WORK/close-from.json" >/dev/null 2>&1
+eq "propose, a close proposal with only from: exit 2" "$?" 2
+
+# a stored proposal only a hand edit makes: an Architect one with a bad from, or another source with a from
+handprop() { # <card> <source> <from>
+  jq --arg s "$2" --arg f "$3" '.proposal.source = $s | .proposal.from = $f' "$(cardf "$REPO4" "$1")" > "$WORK/t" \
+    && mv "$WORK/t" "$(cardf "$REPO4" "$1")"
+}
+for case in "architect done" "someone backlog"; do
+  set -- $case
+  X="$(mkcard "$REPO4" "hand $1 approve" blocked)"
+  settle "$REPO4" propose "$X" "$REWRITE" >/dev/null 2>&1; handprop "$X" "$1" "$2"
+  settle "$REPO4" approve "$X" >/dev/null 2>&1
+  eq "approve of a hand-edited $1/$2 proposal: ready" "$(jq -r .state "$(cardf "$REPO4" "$X")")" ready
+  Y="$(mkcard "$REPO4" "hand $1 reject" blocked)"
+  settle "$REPO4" propose "$Y" "$REWRITE" >/dev/null 2>&1; handprop "$Y" "$1" "$2"
+  settle "$REPO4" reject "$Y" >/dev/null 2>&1
+  eq "reject of a hand-edited $1/$2 proposal: stays blocked" "$(jq -r .state "$(cardf "$REPO4" "$Y")")" blocked
+done
+
+Q="$(mkcard "$REPO4" "architect on a backlog card" backlog)"
+settle "$REPO4" propose "$Q" "$WORK/arch-ready.json" >/dev/null 2>&1
+settle "$REPO4" reject "$Q" >/dev/null 2>&1
+eq "reject of an Architect proposal on a card not Blocked: state kept" "$(jq -r .state "$(cardf "$REPO4" "$Q")")" backlog
 
 printf '\npassed: %s  failed: %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

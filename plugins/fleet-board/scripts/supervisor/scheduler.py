@@ -17,6 +17,7 @@ _ACTION_CLASS = {
     'start_review': 1, 'unblock': 1, 'update_branch': 1, 'land': 1, 'advance_stage': 1, 'move_to_review': 1, 'to_human_qa': 1,
     'mark_ready': 1, 'verify_main': 1, 'finish': 1, 'block': 1, 'file_pending': 1, 'merge': 1,
     'after_merge': 1, 'merge_refusal': 1, 'check_premise': 1, 'draft_followup': 1, 'rerun_checks': 1, 'checks_failed': 1,
+    'record_epic': 1,
     'start': 2,
 }
 # Planned actions that are never admitted and never attention. skip_* and wait become
@@ -29,7 +30,9 @@ _WORK_CLASS = 1
 # checks_failed record touches only the card's own PR and note. They take a slot and wait for their
 # own card, but neither wait on another card's scope nor block one, so a writer never holds them up.
 SCOPE_FREE_ACTIONS = frozenset({'start_review', 'review', 'review_stage', 'update_branch', 'land', 'after_merge', 'merge_refusal', 'merge',
-                               'rerun_checks', 'checks_failed', 'check_premise', 'draft_followup'})
+                               'rerun_checks', 'checks_failed', 'check_premise', 'draft_followup', 'record_epic'})
+# record_epic: one per epic at a time (each session revises the design the next one reads)
+RECORD_EPIC = 'record_epic'
 # The review actions a card may run together: they read the PR and write nothing a sibling reads, so one card's
 # `review`, `review_stage` and `start_review` rows share its slot rules. Every other action of a card runs alone.
 REVIEWER_ACTIONS = frozenset({'start_review', 'review', 'review_stage'})
@@ -357,6 +360,13 @@ class Scheduler:
             provider = c.get('provider') or 'default'
             if any(same_card(x, number) and not _share_card(c, x) for x in active):
                 waits.append({'number': number, 'reason': 'card already has an active claim'}); continue
+            if c.get('action') == RECORD_EPIC:
+                # one record_epic per epic: none beside a running one or one admitted earlier this cycle
+                busy = next((x for x in occupied + admitted if x.get('action') == RECORD_EPIC
+                             and x.get('epic') is not None and x.get('epic') == c.get('epic')), None)
+                if busy is not None:
+                    waits.append({'number': number, 'reason': 'E%s is recording C%s' % (c.get('epic'), busy.get('number'))})
+                    continue
             retry_at = limits.get('retry_at', {}).get(str(number))
             if retry_at is not None and now < retry_at:
                 waits.append({'number': number, 'reason': 'retry backoff', 'until': retry_at}); continue
@@ -429,7 +439,7 @@ class Scheduler:
                 item.setdefault('repo', c['repo'])
             item.setdefault('number', number); item.setdefault('provider', provider); item.setdefault('paths', paths)
             item.setdefault('action', c.get('action'))
-            for key in ('stage', 'pass'):   # which reviewer, so a second row of the same one waits behind it
+            for key in ('stage', 'pass', 'epic'):   # which reviewer, or which epic a record_epic writes
                 if c.get(key) is not None:
                     item.setdefault(key, c[key])
             admitted.append(c)

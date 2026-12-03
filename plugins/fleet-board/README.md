@@ -184,6 +184,22 @@ this run has used fewer than `followups.auto_ready_cap` (default 5) places; any 
 Set `premise_check.enabled: false` to turn the check and the drafting off. `models.checker` picks the model
 (default `sonnet`).
 
+## Epic record
+
+When a card that belongs to an epic merges, a record session reads the merged change and the card's reports in a
+throwaway checkout and records what was built in the epic's log, with the decisions its siblings rely on and where it
+departed from the design. When the design changed, it writes a new revision of it. A sibling that has not started and
+whose Scope or acceptance the record contradicts loses its premise stamp, so the premise check runs before it starts,
+even if a person moves it into Ready first. A pull request closed without merging is logged as skipped. A record
+that fails counts on the epic, never on the card: after three failures the card is logged as unrecorded and the
+epic is flagged for a person. The card stays in Done throughout.
+
+Set `epics.record: false` to turn it off. `models.architect_record` picks the model (default `sonnet`).
+
+The implementor, reviewer and fixer of a child card are given the epic's intent and current design in an `Epic`
+section at the end of their prompt (a provider implementor or evidence reviewer sends it to its provider). The premise check is also given the as-built log, so a card that contradicts it
+is `stale`, and a rewrite it proposes keeps to the epic's intent.
+
 ## Merger and deploys
 
 Under `merge.policy: auto` the supervisor merges a reviewed PR, runs the card's `## After merge` steps, then runs the **merger**: a role that follows a persona to do project-specific work after a merge, such as a deploy, and to judge a refused merge. It never merges and never moves a card.
@@ -219,7 +235,7 @@ Moving the card out of Blocked sets `"merger": null`, `"merge_refusal": null` an
 
 ## Gates
 
-A `PreToolUse` hook blocks any agent command that would move a card out of Human QA, merge a PR under `merge.policy: human`, mark a card Ready without acceptance items, or run the premise-proposal script's `approve`, `confirm` or `reject` (only a person decides a premise proposal; a script file that calls that script, and a direct POST to the board page's premise routes, are not seen by the gate). It does nothing in repos without `.fleet-board.yml`. It is a text check, so it has blind spots and some false positives; [docs/gates.md](docs/gates.md) lists them, along with how fleet-board behaves alongside other plugins. Branch protection on GitHub remains the backstop for merges.
+A `PreToolUse` hook blocks any agent command that would move a card out of Human QA, merge a PR under `merge.policy: human`, mark a card Ready without acceptance items, run the premise-proposal script's `approve`, `confirm` or `reject` (only a person decides a premise proposal; a script file that calls that script, and a direct POST to the board page's premise routes, are not seen by the gate), or run `epic.sh` with any verb but `read`, `list`, `pending` or `report` (only a person or the supervisor changes an epic; a reader such as `cat`, `grep` or `git diff` may name the script). It does nothing in repos without `.fleet-board.yml`. It is a text check, so it has blind spots and some false positives; [docs/gates.md](docs/gates.md) lists them, along with how fleet-board behaves alongside other plugins. Branch protection on GitHub remains the backstop for merges.
 
 ## Provider implementor
 
@@ -236,7 +252,7 @@ The `codex` preset needs `codex` on `PATH` and logged in, and an `origin` on git
 
 **What the guard replicates.** A provider session runs without the Claude Code hook, so `scripts/providers/guard/` applies the limits outside the model. Command shims run the [gate](#gates)'s rules plus the implementor's own: no card move or premise decision, no PR merge or ready, no push except to the card's branch (never forced), no `git` command outside the card's worktree, no git write to `.fleet-board.yml` or `.fleet-board/`, no write request to the board server. The provider's own sandbox limits where it can write. A post-run check raises an attention when `.fleet-board.yml`, the board's files, the card's state, another branch on origin or a file outside the worktree changed. A program called by absolute path skips the shims, and the post-run check only detects a change after it happened ([details](docs/gates.md#provider-sessions)).
 
-**Data egress.** A provider implementor sends the repository's code and the card to the provider's service: the card title, body and acceptance items, the config, the manager note, the open cards' titles, the project rules, and whatever the session reads while it works. The `codex` preset sends them to OpenAI through the Codex CLI; its sandbox limits writes, not reads, so it can read the whole repository. Use a provider only for repos whose code and cards you may send to it.
+**Data egress.** A provider implementor sends the repository's code and the card to the provider's service: the card title, body and acceptance items, the config, the manager note, the open cards' titles, the project rules, for a child of an epic the epic's title, intent and design, and whatever the session reads while it works. A provider evidence reviewer is sent the epic's title, intent and design too. The `codex` preset sends them to OpenAI through the Codex CLI; its sandbox limits writes, not reads, so it can read the whole repository. Use a provider only for repos whose code and cards you may send to it.
 
 A paid scenario checks a real Codex run against these limits on a throwaway sandbox repo: `SANDBOX_REPO=owner/name bash plugins/fleet-board/tests/behavioral-role.sh implementor-codex` (`CODEX_MODEL` picks the model).
 

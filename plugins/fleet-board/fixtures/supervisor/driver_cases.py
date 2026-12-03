@@ -165,6 +165,20 @@ def begin(b, action, **kw):
     return b.driver.begin(candidate(action, **kw))
 
 
+
+def test_begin_copies_the_epic_of_the_row(base):
+    b = board_for(base, 'in_review')
+    started = begin(b, 'block', state='in_review', reason='r', epic=1)
+    assert started.action.epic == 1, started.action
+    sub = Path(base) / 'bad'
+    sub.mkdir()
+    b = board_for(sub, 'in_review')
+    assert begin(b, 'block', state='in_review', reason='r', epic='1').action.epic is None
+    sub = Path(base) / 'none'
+    sub.mkdir()
+    b = board_for(sub, 'in_review')
+    assert begin(b, 'block', state='in_review', reason='r').action.epic is None
+
 def test_start_runs_setup_and_returns_a_session(base):
     b = board_for(base)
     b.stubs['worktree.sh'] = ok(b.worktree + '\n')
@@ -1588,6 +1602,7 @@ def fake_plugin(b, exit_code, stdout, stderr=''):
     (plugin / 'scripts').mkdir(parents=True, exist_ok=True)
     script = ('#!/bin/bash\nprintf \'%s\\n\' "$@" > "$FAKE_STAGE_DIR/args.txt"\nprev=""\n'
               'for a in "$@"; do [ "$prev" = --impl-report ] && cp "$a" "$FAKE_STAGE_DIR/impl.txt"; '
+              '[ "$prev" = --epic-file ] && cp "$a" "$FAKE_STAGE_DIR/epic.txt"; '
               'prev=$a; done\ncat "$FAKE_STAGE_DIR/stdout.json"\n'
               '[ -f "$FAKE_STAGE_DIR/stderr.txt" ] && cat "$FAKE_STAGE_DIR/stderr.txt" >&2\n'
               'exit "$(cat "$FAKE_STAGE_DIR/exit")"\n')
@@ -3056,6 +3071,599 @@ def test_an_advisory_stage_report_with_findings_is_not_counted(base):
                 'reviews': {'evidence': LAST_REVIEW}})
     note = _security_report(b, stage, 2, 'stage-reviewer-findings')
     assert 'security' not in (note.get('finding_rounds') or {}), note.get('finding_rounds')
+
+
+# the record session (epics core Task 6) -------------------------------------------------------------------
+RECORD_HEAD = 'd' * 40
+MERGE_COMMIT = 'e' * 40
+RECORD_PROMPT = PLUGIN / 'scripts' / 'supervisor' / 'defaults' / 'epic-record-prompt.md'
+PR_URL = 'https://github.com/acme/toy/pull/34'
+IMPL_REPORT = ('## Status\ndone\n\n## Findings\n- none\n\n## For the card\nBuilt the subtract.\n\n## PR\n#34\n\n'
+               'VERIFIED: `true` -> 1 implementor check\n')
+REVIEW_REPORT = ('## Status\nclean\n\n## Findings\n- none\n\n## For the card\nThe reviewer saw it work.\n\n'
+                 'VERIFIED: `true` -> 2 reviewer checks\n')
+DESIGN_OUT = 'Design out'
+
+
+def _record_report(name, old=None, new=None):
+    text = (PLUGIN / 'fixtures' / 'reports' / (name + '.md')).read_text()
+    for a, b_ in zip(old or (), new or ()):
+        assert a in text, a
+        text = text.replace(a, b_)
+    return text
+
+
+def record_board(base):
+    """Card 12 is a Done child of E1 with two role reports and a person's comment; 13 to 16 are its siblings
+    (13 Backlog, 14 Ready, 15 In Progress, 16 Backlog with a PR). epic.sh is a fake recording its calls."""
+    b = board_for(base, 'done')
+    card = b.card()
+    card.update(epic=1, pr_url=PR_URL, next_comment_id=4, comments=[
+        {'id': 1, 'author': 'fleet-bot', 'body': IMPL_REPORT, 'created_at': '2026-01-01T00:00:00Z'},
+        {'id': 2, 'author': 'alice', 'body': 'a person says hello', 'created_at': '2026-01-01T00:01:00Z'},
+        {'id': 3, 'author': 'fleet-bot', 'body': REVIEW_REPORT, 'created_at': '2026-01-01T00:02:00Z'}])
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    for n, st, extra in ((13, 'backlog', {}), (14, 'ready', {}), (15, 'in_progress', {}),
+                         (16, 'backlog', {'pr_url': 'https://github.com/acme/toy/pull/40'})):
+        b.seed(n, st, body='## Why\nw\n\n## Scope\n- `src/s%d.js`\n' % n, acceptance=('sibling %d works' % n,))
+        sib = b.card(n)
+        sib.update(epic=1, title='Sibling %d' % n, **extra)
+        (b.root / '.fleet-board' / 'cards' / ('%d.json' % n)).write_text(json.dumps(sib))
+    b.record_path = str(b.root / '.fw' / '12-epic_record')
+    b.stubs['worktree.sh'] = lambda *a: (ok(json.dumps({'path': b.record_path, 'head': RECORD_HEAD}) + '\n')
+                                         if a[0] == 'epic' else ok())
+    b.epic_view = {
+        'id': 1, 'title': 'Calculator', 'intent': 'A calculator for the toy app.', 'state': 'open',
+        'design': '# Calculator design\nEvery operation is a pure function.\n', 'design_rev': 2, 'attention': [],
+        'log': [{'card': 7, 'pr': 5, 'merge_commit': 'f' * 40, 'at': '2026-01-01T00:00:00Z', 'built': 'The add operation.',
+                 'decisions': ['numbers are integers'], 'departures': ['no floats yet'], 'design_rev': 2}],
+        'children': [{'number': n, 'title': 'Sibling %d' % n if n != 12 else 'Add subtract', 'state': st,
+                      'pr_url': url, 'repo': None, 'blocked_by': [], 'progress': 'x'}
+                     for n, st, url in ((7, 'done', 'https://github.com/acme/toy/pull/5'), (12, 'done', PR_URL),
+                                        (13, 'backlog', None), (14, 'ready', None), (15, 'in_progress', None),
+                                        (16, 'backlog', 'https://github.com/acme/toy/pull/40'))]}
+    b.records, b.designs, b.fail_count, b.record_rc = [], [], '1', 0
+
+    def epic(*a):
+        if a[0] == 'read':
+            return ok(json.dumps(b.epic_view) + '\n')
+        if a[0] == 'record':
+            b.records.append(json.loads(Path(a[3]).read_text()))
+            if '--design-file' in a:
+                b.designs.append(Path(a[list(a).index('--design-file') + 1]).read_text())
+            return ok() if b.record_rc == 0 else fail_with('E1 is at design revision 3, not 2', b.record_rc)
+        if a[0] == 'fail':
+            return ok(b.fail_count + '\n')
+        return fail_with('unexpected epic.sh call', 2)
+
+    b.stubs['epic.sh'] = epic
+    b.pr_state = 'MERGED'
+    b.gh_result = lambda *a: (ok(json.dumps({'state': b.pr_state, 'mergeCommit': {'oid': MERGE_COMMIT}}) + '\n')
+                              if a[:2] == ('pr', 'view') else ok())
+    return b
+
+
+def begin_record(b, **kw):
+    row = dict(state='done', epic=1, pr_url=PR_URL, pr=None, worktree=None, branch=None, models=None,
+               reason='merged child of E1 is not recorded', head_sha=None)
+    row.update(kw)
+    return b.driver.begin(candidate('record_epic', **row))
+
+
+def record_plan(report, **kw):
+    return dict({'report': report, 'post': False}, **kw)
+
+
+def epic_calls(b, verb=None):
+    return [c for c in b.calls if c[0] == 'epic.sh' and (verb is None or c[1] == verb)]
+
+
+def epic_events(b):
+    return [e['payload'].get('message') for e in b.state.events if e['type'] == 'epic']
+
+
+def design_out_of(b, n=1):
+    lines = b.prompt(n).splitlines()
+    return lines[lines.index('## ' + DESIGN_OUT) + 1]
+
+
+def assert_card_untouched(b):
+    assert not [c for c in b.calls if c[0] == 'note.sh'], b.calls
+    assert 'board-move.sh' not in b.scripts_called(), b.calls
+    assert b.card()['state'] == 'done'
+
+
+def test_record_epic_starts_a_session_in_an_epic_checkout(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    assert started.kind == 'session' and started.action.role == 'architect', started
+    assert ('worktree.sh', 'epic', '12') in b.calls, b.calls
+    # the host from the link too, so a GitHub Enterprise link is read from its own host
+    assert ('pr', 'view', '34', '--repo', 'github.com/acme/toy', '--json', 'state,mergeCommit') in b.gh_calls, b.gh_calls
+    argv = b.fake_calls(1)[0]['argv']
+    assert None not in argv and '--agent' not in argv, argv
+    assert argv[argv.index('--tools') + 1] == 'Read,Write,Bash,Grep,Glob', argv
+    assert argv.index('--tools') < argv.index('--permission-mode'), argv
+    assert argv[argv.index('--model') + 1] == 'sonnet', argv
+    finish_all(b, started)
+
+
+def test_the_record_prompt_carries_the_epic_and_the_reports(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    prompt = b.prompt()
+    for want in ('## Mode\nrecord', 'A calculator for the toy app.', 'E1', 'Calculator',
+                 'Every operation is a pure function.', 'revision 2',
+                 'C7: The add operation.', 'numbers are integers', 'no floats yet',
+                 'Built the subtract.', 'The reviewer saw it work.', '#34', MERGE_COMMIT,
+                 'C13 backlog Sibling 13', '- `src/s13.js`', '1. sibling 13 works',
+                 b.record_path, RECORD_PROMPT.read_text(), 'Add subtract'):
+        assert want in prompt, (want, prompt)
+    assert prompt.index('Built the subtract.') < prompt.index('The reviewer saw it work.'), 'oldest report first'
+    assert 'a person says hello' not in prompt, 'only role reports'
+    out = design_out_of(b)
+    assert os.path.isabs(out) and not os.path.exists(out), out
+    assert not out.startswith(str(b.root)), 'outside the checkout and the store'
+    assert out.startswith(str(b.driver.log_dir)), out
+    finish_all(b, started)
+    assert not os.path.exists(out)
+
+
+def test_siblings_leave_out_cards_with_a_pull_request_and_cards_in_flight(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    prompt = b.prompt()
+    section = prompt.split('## Sibling cards\n', 1)[1].split('\n## ', 1)[0]
+    assert 'C13 backlog Sibling 13' in section and 'C14 ready Sibling 14' in section, section
+    for gone in ('C15', 'C16', 'C12', 'C7'):
+        assert gone not in section, (gone, section)
+    finish_all(b, started)
+
+
+def test_a_recorded_report_writes_the_log(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    out = design_out_of(b)
+    outcome = finish_all(b, started)
+    assert outcome.progressed is True, outcome
+    records = epic_calls(b, 'record')
+    assert len(records) == 1 and records[0][:4] == ('epic.sh', 'record', '1', '12'), b.calls
+    assert records[0][5:] == ('--expect-rev', '2'), records
+    assert b.records == [{'pr': 34, 'merge_commit': MERGE_COMMIT, 'built': 'A typo fix in the README.',
+                          'decisions': [], 'departures': [], 'intent': None}], b.records
+    parses = [c for c in b.calls if c[0] == 'parse-report.sh']
+    assert parses and parses[0][1:5] == ('--role', 'architect', '--mode', 'record'), parses
+    assert any('## Status\nno_change' in c for c in b.comments()), 'the driver posts the accepted report'
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    assert not [c for c in b.calls if c[:2] == ('premise.sh', 'clear')], b.calls
+    assert not epic_calls(b, 'fail'), b.calls
+    assert_card_untouched(b)
+    assert not os.path.exists(out)
+    assert 12 not in b.state.active
+
+
+def test_a_revised_design_is_passed_as_a_file(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-recorded', write_to={'label': DESIGN_OUT, 'text': '# Calculator design v3\n'}))
+    started = begin_record(b)
+    out = design_out_of(b)
+    finish_all(b, started)
+    records = epic_calls(b, 'record')
+    assert len(records) == 1 and records[0][5:] == ('--expect-rev', '2', '--design-file', out), records
+    assert b.designs == ['# Calculator design v3\n'], b.designs
+    assert b.records[0]['decisions'] == ['ids are allocated under a lock', 'complete is derived, never stored']
+    assert not os.path.exists(out), 'the driver deletes design_out when the action ends'
+
+
+def test_revised_without_a_design_file_is_a_failure(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-recorded'))
+    finish_all(b, begin_record(b))
+    assert not epic_calls(b, 'record'), b.calls
+    assert ('epic.sh', 'fail', '1', '12') in b.calls, b.calls
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    assert_card_untouched(b)
+
+
+def test_affected_siblings_lose_their_stamp(base):
+    b = record_board(base)
+    report = _record_report('architect-recorded', ('revised', 'C12, #14'), ('unchanged', 'C14, #99'))
+    b.plans(record_plan(report))
+    finish_all(b, begin_record(b))
+    clears = [c for c in b.calls if c[:2] == ('premise.sh', 'clear')]
+    assert clears == [('premise.sh', 'clear', '14')], b.calls
+    assert b.card(14).get('premise') is None and b.card(14).get('premise_recheck') is True, b.card(14)
+    events = epic_events(b)
+    assert 'E1: C14 will be checked before it starts' in events, events
+    ignored = [e for e in events if '99' in e]
+    assert len(ignored) == 1, events
+    assert len(epic_calls(b, 'record')) == 1, b.calls
+
+
+def test_a_closed_pull_request_is_skipped_without_a_session(base):
+    b = record_board(base)
+    b.pr_state = 'CLOSED'
+    started = begin_record(b)
+    assert started.kind == 'done', started
+    assert b.records == [{'skipped': 'pull request was closed without merging', 'pr': 34}], b.records
+    assert not b.fake_calls(), 'no session'
+    assert not [c for c in b.calls if c[:2] == ('worktree.sh', 'epic')], b.calls
+    assert_card_untouched(b)
+
+
+def test_an_unreadable_pull_request_writes_nothing(base):
+    for i, result in enumerate((fail_with('gh: HTTP 502'), 'OPEN')):
+        sub = Path(base) / str(i)
+        sub.mkdir()
+        b = record_board(sub)
+        if result == 'OPEN':
+            b.pr_state = 'OPEN'
+        else:
+            b.gh_result = result
+        started = begin_record(b)
+        assert started.kind == 'done', started
+        assert not epic_calls(b), b.calls
+        assert not b.fake_calls(), 'no session'
+        assert len(epic_events(b)) == 1, list(b.state.events)
+        assert not [e for e in b.state.events if e['type'] == 'action_failed'], list(b.state.events)
+        assert_card_untouched(b)
+
+
+def test_a_failed_record_counts_on_the_epic_not_the_card(base):
+    b = record_board(base)
+    b.plans(record_plan(''), record_plan(''))
+    outcome = finish_all(b, begin_record(b))
+    assert outcome.progressed is False, outcome
+    assert epic_calls(b, 'fail') == [('epic.sh', 'fail', '1', '12')], b.calls
+    assert not epic_calls(b, 'record'), b.calls
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    assert_card_untouched(b)
+    assert not b.note().get('action_failures')
+
+
+def test_the_third_failure_writes_unrecorded(base):
+    b = record_board(base)
+    b.fail_count = '3'
+    b.plans(record_plan(''), record_plan(''))
+    finish_all(b, begin_record(b))
+    assert b.records == [{'unrecorded': True, 'pr': 34}], b.records
+    assert_card_untouched(b)
+
+
+def test_a_stale_revision_is_a_failure(base):
+    b = record_board(base)
+    b.record_rc = 4
+    b.plans(record_plan('architect-no-change'))
+    finish_all(b, begin_record(b))
+    assert epic_calls(b, 'fail') == [('epic.sh', 'fail', '1', '12')], b.calls
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    assert_card_untouched(b)
+
+
+def test_a_failed_epic_checkout_counts_on_the_epic(base):
+    b = record_board(base)
+    b.stubs['worktree.sh'] = lambda *a: fail_with('cannot add the epic worktree') if a[0] == 'epic' else ok()
+    started = begin_record(b)
+    assert started.kind == 'done', started
+    assert epic_calls(b, 'fail') == [('epic.sh', 'fail', '1', '12')], b.calls
+    assert not b.fake_calls(), 'no session'
+    assert_card_untouched(b)
+
+
+def test_a_record_epic_row_without_a_valid_epic_starts_nothing(base):
+    b = record_board(base)
+    started = begin_record(b, epic='1')
+    assert started.kind == 'done' and not b.fake_calls(), started
+    assert not epic_calls(b) and not b.gh_calls, (b.calls, b.gh_calls)
+    assert_card_untouched(b)
+
+
+FOLLOWUP_RECORD = _record_report('architect-no-change', ('Recorded the merge of C12.\n',), (
+    'Recorded the merge of C12.\nOut of scope:\n- Tidy the readme :: `true` exits 0\n'
+    'Bugs found:\n- A crash :: repro: `false` :: expected: exit 0 :: observed: exit 1\n',))
+
+
+def test_follow_up_lines_in_a_record_report_file_nothing(base):
+    b = record_board(base)
+    b.plans(record_plan(FOLLOWUP_RECORD))
+    finish_all(b, begin_record(b))
+    assert 'file-followups.sh' not in b.scripts_called(), b.calls
+    assert len(epic_calls(b, 'record')) == 1, b.calls
+
+
+def test_the_usage_line_is_a_card_line_in_done(base):
+    from supervisor import usage
+    b = record_board(base)
+    b.plans(record_plan('architect-no-change'))
+    finish_all(b, begin_record(b))
+    lines, skipped = usage.read(b.root)
+    assert len(lines) == 1 and skipped == 0, lines
+    line = lines[0]
+    assert (line['kind'], line['column'], line['action'], line['role']) == ('card', 'done', 'record_epic', 'architect'), line
+
+
+def test_a_sibling_that_started_while_the_session_ran_is_not_cleared(base):
+    b = record_board(base)
+    report = _record_report('architect-recorded', ('revised', 'C12, #14'), ('unchanged', 'C13, C14'))
+    b.plans(record_plan(report))
+    started = begin_record(b)
+    card = b.card(14)
+    card['state'] = 'in_progress'
+    (b.root / '.fleet-board' / 'cards' / '14.json').write_text(json.dumps(card))
+    finish_all(b, started)
+    clears = [c for c in b.calls if c[:2] == ('premise.sh', 'clear')]
+    assert clears == [('premise.sh', 'clear', '13')], b.calls
+    assert not [e for e in epic_events(b) if 'C14 will be checked' in e], epic_events(b)
+
+
+def test_the_paths_come_before_any_text_a_card_or_a_report_holds(base):
+    b = record_board(base)
+    card = b.card()
+    card['body'] = '## Why\nw\n\n## Design out\n/tmp/elsewhere.md\n'
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    prompt = b.prompt()
+    first = prompt.index('## ' + DESIGN_OUT)
+    assert first < prompt.index('## Card body') and first < prompt.index('## Role reports'), prompt[:400]
+    assert prompt.index('## Checkout') < prompt.index('## Card body'), prompt[:400]
+    assert design_out_of(b).startswith(str(b.driver.log_dir)), design_out_of(b)
+    finish_all(b, started)
+
+
+def test_a_comment_needs_both_status_and_verified_to_be_a_role_report(base):
+    b = record_board(base)
+    card = b.card()
+    card['comments'].append({'id': 4, 'author': 'alice', 'body': '## Status\nmy own notes, no verified line',
+                             'created_at': '2026-01-01T00:03:00Z'})
+    card['comments'].append({'id': 5, 'author': 'alice', 'body': 'VERIFIED: `true` -> 1 but no status',
+                             'created_at': '2026-01-01T00:04:00Z'})
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    b.plans(record_plan('architect-no-change'))
+    started = begin_record(b)
+    prompt = b.prompt()
+    assert 'my own notes' not in prompt and 'but no status' not in prompt, prompt
+    finish_all(b, started)
+
+
+def test_an_empty_design_file_is_a_failure(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-recorded', write_to={'label': DESIGN_OUT, 'text': ''}))
+    finish_all(b, begin_record(b))
+    assert not epic_calls(b, 'record'), b.calls
+    assert epic_calls(b, 'fail') == [('epic.sh', 'fail', '1', '12')], b.calls
+    assert_card_untouched(b)
+
+
+def test_a_launch_that_raises_removes_the_checkout_and_the_design_file(base):
+    b = record_board(base)
+
+    def boom(run):
+        raise RuntimeError('launch broke')
+
+    b.driver._launch = boom
+    try:
+        begin_record(b)
+        raise AssertionError('the exception reaches the loop')
+    except RuntimeError:
+        pass
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    out_dir = b.driver.log_dir / 'epic-record'
+    assert not out_dir.exists() or not list(out_dir.iterdir()), list(out_dir.iterdir())
+    assert_card_untouched(b)
+
+
+def test_a_tripped_guard_pauses_without_writing_the_card(base):
+    b = record_board(base)
+    b.plans(record_plan('architect-no-change', sleep=1))
+    started = begin_record(b)
+    with open(str(b.root / '.fleet-board.yml'), 'a') as f:
+        f.write('# changed by the session\n')
+    finish_all(b, started)
+    assert b.state.mode == 'paused' and 'architect session changed .fleet-board.yml' in b.state.pause_reason, \
+        b.state.pause_reason
+    assert not epic_calls(b, 'record'), b.calls
+    assert ('worktree.sh', 'remove', '12', b.record_path) in b.calls, b.calls
+    assert_card_untouched(b)
+
+
+def test_the_driver_may_run_the_epic_script_with_its_two_flags(base):
+    assert 'epic.sh' in scripts.ALLOWED
+    assert {'--design-file', '--expect-rev'} <= driver._FLAGS
+    assert driver._ROLE_OF['record_epic'] == 'architect' and 'record_epic' in driver.ROLE_ACTIONS
+
+
+# --- Task 7: the epic reaches the premise check and the roles -------------------------------------------------------
+
+EPIC_VIEW = {
+    'id': 1, 'title': 'Calculator', 'intent': 'A calculator for the toy app.\n', 'state': 'open',
+    'design': '# Calculator design\nEvery operation is a pure function.\n', 'design_rev': 2, 'attention': [],
+    'log': [{'card': 7, 'pr': 5, 'merge_commit': 'f' * 40, 'at': '2026-01-01T00:00:00Z', 'built': 'The add operation.',
+             'decisions': ['numbers are integers'], 'departures': ['no floats yet'], 'design_rev': 2}],
+    'children': []}
+# the text of the section (the file a provider script is given); the prompt puts it under '## Epic'
+EPIC_TEXT = ('E1: Calculator\n\n### Intent\nA calculator for the toy app.\n\n'
+             '### Design (revision 2)\n# Calculator design\nEvery operation is a pure function.')
+EPIC_SECTION = '## Epic\n' + EPIC_TEXT
+EPIC_LOG = '\n\n### As-built log\nC7: The add operation.\n  - decision: numbers are integers\n  - departure: no floats yet'
+
+
+def child_of_epic(b, epic=1, read=None):
+    """Card 12 is a child of E<epic>. epic.sh is a fake: `read` prints EPIC_VIEW, or gives `read` when one is passed."""
+    card = b.card()
+    card['epic'] = epic
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    b.stubs['epic.sh'] = lambda *a: ((read or ok(json.dumps(EPIC_VIEW) + '\n')) if a[0] == 'read'
+                                     else fail_with('unexpected epic.sh call', 2))
+
+
+def test_an_implementor_prompt_for_a_child_carries_the_epic(base):
+    b = board_for(base)
+    child_of_epic(b)
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'start')
+    assert started.kind == 'session' and started.action.role == 'implementor', started
+    prompt = b.prompt()
+    # the last section: the intent and the design are Markdown that may hold any heading
+    assert prompt.endswith(EPIC_SECTION + '\n'), prompt
+    assert 'The add operation.' not in prompt and 'As-built log' not in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    assert not epic_events(b), b.state.events
+    wait_for(started)
+
+
+def test_a_reviewer_and_a_fixer_prompt_carry_the_epic(base):
+    b = board_for(base, 'in_review')
+    child_of_epic(b)
+    b.put_note({'round': 1, 'pr': 34, 'state': 'in_review', 'branch': BRANCH, 'worktree': b.worktree})
+    worktree_ok(b)
+    b.gh_result = ok('diff --git a/x b/x\n+line\n')
+    b.plans({'report': 'reviewer-findings'})
+    started = begin(b, 'review', state='in_review', round=1)
+    assert started.kind == 'session' and started.action.role == 'reviewer', started
+    prompt = b.prompt()
+    assert prompt.endswith(EPIC_SECTION + '\n') and 'As-built log' not in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    wait_for(started)
+    sub = Path(base) / 'fix'
+    sub.mkdir()
+    b = board_for(sub, 'in_review')
+    child_of_epic(b)
+    seed_fix(b)
+    b.plans({'report': 'fixer-ok'})
+    started = begin(b, 'fix', state='in_review', round=1)
+    assert started.kind == 'session' and started.action.role == 'fixer', started
+    prompt = b.prompt()
+    assert prompt.endswith(EPIC_SECTION + '\n') and 'As-built log' not in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    wait_for(started)
+
+
+def test_the_checker_prompt_also_carries_the_as_built_log(base):
+    b = premise_board(base)
+    child_of_epic(b)
+    b.plans(check_plan('checker-go'))
+    started = begin_check(b)
+    assert started.kind == 'session' and started.action.role == 'checker', started
+    prompt = b.prompt()
+    assert prompt.endswith(EPIC_SECTION + EPIC_LOG + '\n'), prompt
+    assert CHECK_PROMPT.read_text() in prompt, prompt
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+    finish_all(b, started)
+
+
+def test_a_card_without_an_epic_has_no_epic_section(base):
+    b = board_for(base)
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    b.stubs['epic.sh'] = fail_with('unexpected epic.sh call', 2)
+    started = begin(b, 'start')
+    assert started.kind == 'session', started
+    assert '\n## Epic\n' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
+    wait_for(started)
+    sub = Path(base) / 'check'
+    sub.mkdir()
+    b = premise_board(sub)
+    b.stubs['epic.sh'] = fail_with('unexpected epic.sh call', 2)
+    b.plans(check_plan('checker-go'))
+    started = begin_check(b)
+    assert started.kind == 'session', started
+    assert '\n## Epic\n' not in b.prompt() and not epic_calls(b), (b.prompt(), b.calls)
+    finish_all(b, started)
+
+
+def test_an_unreadable_epic_gives_no_section_and_one_event(base):
+    for name, read in (('absent', fail_with('epic E9 does not exist', 3)), ('no-revision', ok('{"id": 9}\n')),
+                       ('bool-revision', ok('{"id": 9, "design_rev": true}\n')),
+                       ('failed-with-a-view', fail_with('', 1)._replace(stdout=json.dumps(EPIC_VIEW)))):
+        sub = Path(base) / name
+        sub.mkdir()
+        b = board_for(sub)
+        child_of_epic(b, epic=9, read=read)
+        b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+        started = begin(b, 'start')
+        assert started.kind == 'session', (name, started)
+        assert '\n## Epic\n' not in b.prompt(), (name, b.prompt())
+        assert epic_events(b) == ['E9 could not be read for C12'], (name, b.state.events)
+        assert b.card()['state'] == 'in_progress', name
+        wait_for(started)
+
+
+def test_an_epic_with_no_design_yet_still_gives_a_section(base):
+    # epic.sh create without a design file gives design_rev 0 and an empty design: the default state of an epic
+    b = board_for(base)
+    view = dict(EPIC_VIEW, title='Calculator\nsecond line', intent='', design='', design_rev=0, log=[])
+    child_of_epic(b, read=ok(json.dumps(view) + '\n'))
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'start')
+    assert started.kind == 'session', started
+    want = '## Epic\nE1: Calculator\n\n### Intent\nnone\n\n### Design (revision 0)\nnone\n'
+    assert b.prompt().endswith(want), b.prompt()
+    assert not epic_events(b), b.state.events
+    wait_for(started)
+
+
+def test_a_continued_implementor_and_a_drafting_checker_carry_the_epic(base):
+    b = board_for(base, 'in_progress')
+    child_of_epic(b)
+    b.put_note({'implementor_attempts': 1, 'branch': BRANCH, 'worktree': b.worktree, 'round': 0})
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'continue_implementor', state='in_progress')
+    assert started.kind == 'session' and started.action.role == 'implementor', started
+    assert b.prompt().endswith(EPIC_SECTION + '\n'), b.prompt()
+    wait_for(started)
+    sub = Path(base) / 'draft'
+    sub.mkdir()
+    b = draft_board(sub)
+    child_of_epic(b)
+    b.plans(check_plan('checker-drafted'))
+    started = begin_draft(b)
+    assert started.kind == 'session' and started.action.role == 'checker', started
+    assert b.prompt().endswith(EPIC_SECTION + EPIC_LOG + '\n'), b.prompt()
+    finish_all(b, started)
+
+
+def test_a_redispatched_role_keeps_the_epic_without_reading_it_again(base):
+    b = board_for(base)
+    child_of_epic(b)
+    started = started_implementor(b, 'no-verified', more=[{'report': 'implementor-ok'}])
+    outcome = run_role(b, started)
+    assert outcome.redispatch is True, outcome
+    b.driver.finish(started.action, wait_for(started))
+    assert EPIC_SECTION in b.prompt(2), b.prompt(2)
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+
+
+def test_an_evidence_reviewer_is_given_the_epic_as_a_file(base):
+    b = board_for(base, 'in_review', config=EVIDENCE_CONFIG)
+    child_of_epic(b)
+    b.put_note({'round': 1, 'pr': 34, 'state': 'in_review', 'branch': BRANCH, 'worktree': b.worktree})
+    fake_plugin(b, 0, json.dumps({'status': 'posted', 'report_file': report_file(b, 'reviewer-ok'),
+                                  'parsed': {}, 'provider': 'codex', 'model': 'gpt-5', 'sha': 'deadbee',
+                                  'input_tokens': None, 'output_tokens': None, 'attempts': 1}))
+    started = begin(b, 'review', state='in_review', round=1)
+    assert started.kind == 'session' and started.action.provider == 'codex', started
+    run_role(b, started)
+    args = (b.fake / 'args.txt').read_text().split('\n')
+    assert args[0] == '--epic-file' and args[2:6] == ['12', '34', '--round', '1'], args
+    assert (b.fake / 'epic.txt').read_text() == EPIC_TEXT
+    assert epic_calls(b) == [('epic.sh', 'read', '1')], b.calls
+
+
+def test_a_stage_reviewer_is_not_given_the_epic(base):
+    out = {'status': 'posted', 'report_file': None, 'parsed': {}, 'provider': 'codex', 'model': 'gpt-5',
+           'input_tokens': 5, 'output_tokens': 6, 'attempts': 1}
+    b, stage = provider_stage_board(base, 0, '')
+    child_of_epic(b)
+    out['report_file'] = report_file(b, 'stage-reviewer-findings')
+    fake_plugin(b, 0, json.dumps(out))
+    run_role(b, begin(b, 'review_stage', state='review_security', stage=stage, round=1))
+    args = (b.fake / 'args.txt').read_text().split('\n')
+    assert args[:4] == ['12', '34', '--stage', 'security'] and '--epic-file' not in args, args
+    assert not epic_calls(b), b.calls
 
 
 if __name__ == '__main__':
