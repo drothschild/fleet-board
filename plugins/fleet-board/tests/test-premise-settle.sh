@@ -221,7 +221,7 @@ S="$(snap3 "$P3")"
 jq --arg from backlog '.from = $from' "$REWRITE" > "$WORK/from-only.json"
 OUT="$(settle "$REPO3" propose "$P3" "$WORK/from-only.json" 2>&1)"; RC=$?
 eq "propose, from without source: exit 2" "$RC" 2
-eq "propose, from without source: names from" "$(printf '%s' "$OUT" | grep -c 'from')" 1
+eq "propose, from without source: the reason" "$(printf '%s' "$OUT" | grep -c 'from needs source architect')" 1
 arch "$WORK/someone.json" backlog someone
 settle "$REPO3" propose "$P3" "$WORK/someone.json" >/dev/null 2>&1
 eq "propose, unknown source: exit 2" "$?" 2
@@ -243,6 +243,13 @@ OUT="$(settle "$REPO3" propose "$C" "$WORK/arch-backlog.json" 2>&1)"; RC=$?
 eq "propose over a premise one: exit 1" "$RC" 1
 eq "propose over a premise one: message" "$OUT" "card C$C already has a premise-check proposal"
 eq "propose over a premise one: the stored proposal unchanged" "$(snap3 "$C")" "$S"
+
+CC="$(mkcard "$REPO3" "premise close first" blocked)"
+settle "$REPO3" propose "$CC" "$CLOSE" >/dev/null 2>&1
+S="$(snap3 "$CC")"
+settle "$REPO3" propose "$CC" "$WORK/arch-backlog.json" >/dev/null 2>&1
+eq "propose over a premise close one: exit 1" "$?" 1
+eq "propose over a premise close one: the close proposal unchanged" "$(snap3 "$CC")" "$S"
 
 D="$(mkcard "$REPO3" "architect twice" blocked)"
 settle "$REPO3" propose "$D" "$WORK/arch-backlog.json" >/dev/null 2>&1
