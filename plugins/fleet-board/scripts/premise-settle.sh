@@ -27,8 +27,9 @@
 # Only a person runs approve, confirm and reject (gate rule G4).
 #
 # Exit codes: 0 done; 1 the card is not Blocked, has no proposal of that kind
-# (card #<n> has no <rewrite|close> proposal to <approve|confirm>), or the proposed Scope names no
-# repository path; 2 usage or a malformed proposal file; 3 the card cannot be read.
+# (card #<n> has no <rewrite|close> proposal to <approve|confirm>), the proposed Scope names no
+# repository path, or an Architect proposal meets a premise-check one (card C<n> already has a
+# premise-check proposal); 2 usage or a malformed proposal file; 3 the card cannot be read.
 set -uo pipefail
 unset CDPATH
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/board-lib.sh"

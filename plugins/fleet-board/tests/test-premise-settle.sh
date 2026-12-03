@@ -289,6 +289,35 @@ settle "$REPO4" propose "$L" "$REWRITE" >/dev/null 2>&1
 settle "$REPO4" reject "$L" >/dev/null 2>&1
 eq "reject, premise proposal: state stays blocked" "$(jq -r .state "$(cardf "$REPO4" "$L")")" blocked
 
+V="$(mkcard "$REPO4" "premise twice" blocked)"
+settle "$REPO4" propose "$V" "$REWRITE" >/dev/null 2>&1
+jq '.summary = "second check"' "$REWRITE" > "$WORK/rewrite2.json"
+settle "$REPO4" propose "$V" "$WORK/rewrite2.json" >/dev/null 2>&1
+eq "a premise proposal over a premise one: exit 0" "$?" 0
+eq "a premise proposal over a premise one: the second is stored" "$(jq -r .proposal.summary "$(cardf "$REPO4" "$V")")" "second check"
+
+jq '.from = "backlog"' "$CLOSE" > "$WORK/close-from.json"
+W="$(mkcard "$REPO4" "close with from" blocked)"
+settle "$REPO4" propose "$W" "$WORK/close-from.json" >/dev/null 2>&1
+eq "propose, a close proposal with only from: exit 2" "$?" 2
+
+# a stored proposal only a hand edit makes: an Architect one with a bad from, or another source with a from
+handprop() { # <card> <source> <from>
+  jq --arg s "$2" --arg f "$3" '.proposal.source = $s | .proposal.from = $f' "$(cardf "$REPO4" "$1")" > "$WORK/t" \
+    && mv "$WORK/t" "$(cardf "$REPO4" "$1")"
+}
+for case in "architect done" "someone backlog"; do
+  set -- $case
+  X="$(mkcard "$REPO4" "hand $1 approve" blocked)"
+  settle "$REPO4" propose "$X" "$REWRITE" >/dev/null 2>&1; handprop "$X" "$1" "$2"
+  settle "$REPO4" approve "$X" >/dev/null 2>&1
+  eq "approve of a hand-edited $1/$2 proposal: ready" "$(jq -r .state "$(cardf "$REPO4" "$X")")" ready
+  Y="$(mkcard "$REPO4" "hand $1 reject" blocked)"
+  settle "$REPO4" propose "$Y" "$REWRITE" >/dev/null 2>&1; handprop "$Y" "$1" "$2"
+  settle "$REPO4" reject "$Y" >/dev/null 2>&1
+  eq "reject of a hand-edited $1/$2 proposal: stays blocked" "$(jq -r .state "$(cardf "$REPO4" "$Y")")" blocked
+done
+
 Q="$(mkcard "$REPO4" "architect on a backlog card" backlog)"
 settle "$REPO4" propose "$Q" "$WORK/arch-ready.json" >/dev/null 2>&1
 settle "$REPO4" reject "$Q" >/dev/null 2>&1
