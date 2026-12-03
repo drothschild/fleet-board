@@ -434,6 +434,8 @@ test_an_unreadable_epic_gives_no_section_and_one_event
 - The board server, in the cards plan, is what moves the card to Blocked when it stores such a proposal. This script does not.
 - Gate rule G4 already covers `approve` and `reject`; nothing changes there.
 
+**As built (#581):** beyond the plan, an Architect proposal without `from` is malformed (exit 2), as is a `source` or `from` on a `close` proposal. `reject` of an Architect proposal moves the card only when it is Blocked; on any other card it only clears the proposal. A stored Architect proposal whose `from` is not `backlog` or `ready` (only a hand edit makes one) is treated as a premise-check one: `approve` moves to ready and `reject` leaves the state.
+
 - [ ] **Step 1: Write the failing tests** in `tests/test-premise-settle.sh`:
 
 ```
