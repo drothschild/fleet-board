@@ -6,7 +6,7 @@
 <style>
 :root {
   --page:#fff; --panel:#f2f3f5; --card:#fff; --line:#dfe1e5; --line-strong:#c9ccd2;
-  --text:#1c1f24; --muted:#6a707a; --faint:#9a9fa8; --accent:#2563d9; --accent-soft:#e6eefc;
+  --text:#1c1f24; --muted:#6a707a; --faint:#767c86; --accent:#2563d9; --accent-soft:#e6eefc;
   --green:#1d8048; --green-soft:#e3f3e9; --amber:#a8650c; --amber-soft:#fbf0dc; --amber-line:#e8c98f;
   --stack:#6d3fc0; --stack-soft:#efe8fb; --grey-soft:#eceef1; --warn:#b4442d; --accent-text:#fff; --ready:#7aa5ee;
   --r:8px; --rp:12px;
@@ -16,7 +16,7 @@
 }
 @media (prefers-color-scheme: dark) { :root {
   --page:#16181b; --panel:#1e2125; --card:#262a2f; --line:#343940; --line-strong:#474d56;
-  --text:#e7e9ec; --muted:#9ba1aa; --faint:#737a84; --accent:#6f9cff; --accent-soft:#24324d;
+  --text:#e7e9ec; --muted:#9ba1aa; --faint:#8c939d; --accent:#6f9cff; --accent-soft:#24324d;
   --green:#5cc98a; --green-soft:#1d3326; --amber:#e3a54a; --amber-soft:#3a2d17; --amber-line:#6e5426;
   --stack:#b79cf2; --stack-soft:#2b2340; --grey-soft:#2a2e33; --warn:#f08a72; --accent-text:#0f1a30; --ready:#3f6db8;
 }}
@@ -41,6 +41,7 @@ h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:26px 0 8px; }
 .chip.stack { background:var(--stack-soft); color:var(--stack); }
 .chip.blocked { background:var(--amber-soft); color:var(--amber); }
 .chip.flight { background:var(--accent-soft); color:var(--accent); }
+.chip.ready { background:var(--accent-soft); color:var(--ready); border:1px solid var(--ready); }
 
 /* progress bar */
 .bar { display:flex; height:10px; border-radius:5px; overflow:hidden; background:var(--grey-soft); min-width:200px; }
@@ -89,13 +90,13 @@ tr:last-child td { border-bottom:none; }
 <body>
 <div class="top"><b>fleet-board</b>
   <nav><a href="#">Board</a><a class="on" href="#">Epics</a></nav>
-  <span class="faint" style="margin-left:auto">drothschild/fleet-board</span></div>
+  <span class="faint" style="margin-left:auto">owner/repo</span></div>
 
 <div class="note">The layout the owner chose on 2026-12-12 for C569 (plan Task 7 of docs/plans/2026-11-18-epics-cards.md): the epics list, and the epic page with the cards and the as-built log on the left and the intent and design pinned on the right, attention entries at the top. The data is made up to show every element; the plan and the card's acceptance decide behaviour, this file decides only the arrangement.</div>
 
 <div class="tabs">
   <button class="on" data-v="list">Epics list</button>
-  <button data-v="b">Epic page</button>
+  <button data-v="page">Epic page</button>
   <button data-v="empty">Epic with no cards</button>
 </div>
 
@@ -138,10 +139,10 @@ tr:last-child td { border-bottom:none; }
 </section>
 
 <!-- ============ PAGE B ============ -->
-<section class="view" id="v-b">
+<section class="view" id="v-page">
   <div class="ehead">
     <div><div class="muted mono">E1</div><h1>Epics: the board, the Architect and the cards plan</h1>
-      <span class="chip open">open</span> <span class="muted" style="font-size:13px">· 20 cards · created Dec 12</span></div>
+      <span class="chip open">open</span> <span class="muted" style="font-size:13px">· 20 cards</span></div>
     <div class="actions"><button class="btn">Close epic</button></div>
   </div>
   <div style="margin:12px 0 18px;max-width:520px"><div class="bar"><span class="p-done" style="width:25%"></span><span class="p-flight" style="width:10%"></span><span class="p-ready" style="width:5%"></span><span class="p-blocked" style="width:5%"></span><span class="p-waiting" style="width:55%"></span></div>
@@ -159,8 +160,8 @@ tr:last-child td { border-bottom:none; }
         <tr><td><a href="#">C569</a></td><td>The epics list and the epic page</td><td>Blocked</td><td><span class="chip blocked">blocked</span></td><td class="faint">none</td><td class="faint">none</td><td class="faint">none</td></tr>
         <tr><td><a href="#">C574</a></td><td>Chat replies render as markdown</td><td>In Progress</td><td><span class="chip flight">in flight</span></td><td><a href="#">#595</a></td><td>C571</td><td><span class="chip stack">C571</span></td></tr>
         <tr><td><a href="#">C575</a></td><td>Conversations last and are listed</td><td>Backlog</td><td><span class="chip">waiting</span></td><td class="faint">none</td><td>C571</td><td class="faint">none</td></tr>
-        <tr><td><a href="#">C588</a></td><td>A child in another repository</td><td>Ready</td><td><span class="chip">ready</span></td><td><a href="#" title="links to that repository's pull request">example/app#31</a></td><td class="faint">none</td><td class="faint">none</td></tr>
-        <tr><td colspan="7" class="faint">… 13 more</td></tr>
+        <tr><td><a href="#">C588</a></td><td>A child in another repository</td><td>Ready</td><td><span class="chip ready">ready</span></td><td><a href="#" title="links to that repository's pull request">example/app#31</a></td><td class="faint">none</td><td class="faint">none</td></tr>
+        <tr><td colspan="7" class="faint">(13 more rows, left out of this mockup; the page lists every child)</td></tr>
       </tbody></table></div>
 
       <div class="box log"><div class="hd"><b>As built</b><span class="muted" style="font-size:12.5px">newest first</span></div>
@@ -180,7 +181,7 @@ tr:last-child td { border-bottom:none; }
     <div class="stackv sticky">
       <div class="box"><div class="hd"><b>Intent</b><button class="btn">Edit</button></div>
         Finish epics (C464): build docs/plans/2026-11-18-epics-cards.md on the core that is merged.</div>
-      <div class="box design"><div class="hd"><b>Design · revision 2</b><select><option>revision 2 (current)</option><option>revision 1</option></select></div>
+      <div class="box design"><div class="hd"><b>Design · revision 2</b><select aria-label="Design revision"><option>revision 2 (current)</option><option>revision 1</option></select></div>
         <h4>Naming</h4><p>The chat role is the Architect everywhere a person reads it. <code>planner.*</code> keys are still read, with one warning per run.</p>
         <h4>Board server</h4><ul><li>Writes only through scripts.</li><li>Conversations live under the epic once one exists.</li></ul></div>
     </div>
@@ -191,7 +192,7 @@ tr:last-child td { border-bottom:none; }
 <section class="view" id="v-empty">
   <div class="ehead">
     <div><div class="muted mono">E3</div><h1>Board page on phones</h1>
-      <span class="chip open">open</span> <span class="muted" style="font-size:13px">· 0 cards · created Dec 12</span></div>
+      <span class="chip open">open</span> <span class="muted" style="font-size:13px">· 0 cards</span></div>
     <div class="actions"><button class="btn">Close epic</button></div>
   </div>
   <div style="margin:12px 0 18px;max-width:520px"><div class="bar"></div></div>
@@ -202,7 +203,7 @@ tr:last-child td { border-bottom:none; }
     </div>
     <div class="stackv sticky">
       <div class="box"><div class="hd"><b>Intent</b><button class="btn">Edit</button></div>The board page is usable on a phone: read cards, move them, and answer a Waiting for a person question.</div>
-      <div class="box"><div class="hd"><b>Design · revision 0</b></div><span class="muted">No design yet.</span></div>
+      <div class="box"><div class="hd"><b>Design</b></div><span class="muted">No design yet.</span></div>
     </div>
   </div>
 </section>
