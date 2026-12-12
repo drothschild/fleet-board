@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Epics views: the chosen layout (C569)</title>
+<style>
+:root {
+  --page:#fff; --panel:#f2f3f5; --card:#fff; --line:#dfe1e5; --line-strong:#c9ccd2;
+  --text:#1c1f24; --muted:#6a707a; --faint:#767c86; --accent:#2563d9; --accent-soft:#e6eefc;
+  --green:#1d8048; --green-soft:#e3f3e9; --amber:#a8650c; --amber-soft:#fbf0dc; --amber-line:#e8c98f;
+  --stack:#6d3fc0; --stack-soft:#efe8fb; --grey-soft:#eceef1; --warn:#b4442d; --accent-text:#fff; --ready:#7aa5ee;
+  --r:8px; --rp:12px;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --page:#16181b; --panel:#1e2125; --card:#262a2f; --line:#343940; --line-strong:#474d56;
+  --text:#e7e9ec; --muted:#9ba1aa; --faint:#8c939d; --accent:#6f9cff; --accent-soft:#24324d;
+  --green:#5cc98a; --green-soft:#1d3326; --amber:#e3a54a; --amber-soft:#3a2d17; --amber-line:#6e5426;
+  --stack:#b79cf2; --stack-soft:#2b2340; --grey-soft:#2a2e33; --warn:#f08a72; --accent-text:#0f1a30; --ready:#3f6db8;
+}}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--page); color:var(--text); font:14px/1.45 var(--sans); }
+a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+.top { display:flex; align-items:center; gap:16px; padding:10px 20px; border-bottom:1px solid var(--line); }
+.top b { font-size:15px; } .top nav a { margin-right:14px; color:var(--muted); } .top nav a.on { color:var(--text); font-weight:600; }
+.note { margin:16px 20px 0; padding:8px 12px; border:1px dashed var(--line-strong); border-radius:var(--r); color:var(--muted); font-size:13px; }
+.tabs { display:flex; gap:6px; margin:14px 20px 0; }
+.tabs button { font:inherit; padding:6px 12px; border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:var(--r); cursor:pointer; }
+.tabs button.on { background:var(--accent); border-color:var(--accent); color:var(--accent-text); }
+section.view { display:none; padding:18px 20px 40px; max-width:1180px; } section.view.on { display:block; }
+h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:26px 0 8px; } h3 { font-size:13px; margin:14px 0 4px; }
+.muted { color:var(--muted); } .faint { color:var(--faint); } .mono { font-family:var(--mono); font-size:12.5px; }
+.btn { font:inherit; font-size:13px; padding:5px 11px; border:1px solid var(--line-strong); background:var(--card); color:var(--text); border-radius:var(--r); cursor:pointer; }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-text); }
+.chip { display:inline-block; padding:1px 7px; border-radius:999px; font-size:12px; background:var(--grey-soft); color:var(--muted); }
+.chip.open { background:var(--accent-soft); color:var(--accent); }
+.chip.done, .chip.complete { background:var(--green-soft); color:var(--green); }
+.chip.attn { background:var(--amber-soft); color:var(--amber); border:1px solid var(--amber-line); }
+.chip.stack { background:var(--stack-soft); color:var(--stack); }
+.chip.blocked { background:var(--amber-soft); color:var(--amber); }
+.chip.flight { background:var(--accent-soft); color:var(--accent); }
+.chip.ready { background:var(--accent-soft); color:var(--ready); border:1px solid var(--ready); }
+
+/* progress bar */
+.bar { display:flex; height:10px; border-radius:5px; overflow:hidden; background:var(--grey-soft); min-width:200px; }
+.bar span { display:block; height:100%; }
+.p-done { background:var(--green); } .p-flight { background:var(--accent); } .p-ready { background:var(--ready); }
+.p-blocked { background:var(--amber); } .p-waiting { background:var(--line-strong); } .p-dropped { background:var(--faint); }
+.legend { display:flex; flex-wrap:wrap; gap:10px; font-size:12px; color:var(--muted); margin-top:5px; }
+.legend i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+
+/* list */
+.listhead { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+.erow { display:grid; grid-template-columns: 70px 1fr 300px; gap:16px; align-items:center; padding:14px 16px;
+  border:1px solid var(--line); border-radius:var(--rp); background:var(--card); margin-bottom:10px; }
+.erow .id { font-family:var(--mono); color:var(--muted); font-size:13px; }
+.erow .t { font-weight:600; } .erow .sub { font-size:12.5px; color:var(--muted); margin-top:3px; }
+.toggle { margin-top:16px; color:var(--muted); }
+.form { margin-top:14px; padding:14px 16px; border:1px solid var(--line); border-radius:var(--rp); background:var(--panel); max-width:640px; }
+.form label { display:block; font-size:12.5px; color:var(--muted); margin:8px 0 3px; }
+.form input, .form textarea { width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line-strong); border-radius:var(--r); background:var(--card); color:var(--text); }
+
+/* epic page */
+.ehead { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; }
+.ehead .actions { display:flex; gap:8px; }
+.box { border:1px solid var(--line); border-radius:var(--rp); background:var(--card); padding:12px 16px; }
+.box .hd { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
+.box .hd b { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.design h4 { margin:12px 0 4px; font-size:14px; } .design p, .design li { margin:4px 0; }
+select { font:inherit; font-size:12.5px; padding:2px 6px; border:1px solid var(--line-strong); border-radius:6px; background:var(--card); color:var(--text); }
+table { border-collapse:collapse; width:100%; font-size:13px; }
+th { text-align:left; font-weight:600; color:var(--muted); font-size:12px; border-bottom:1px solid var(--line-strong); padding:6px 8px; }
+td { border-bottom:1px solid var(--line); padding:7px 8px; vertical-align:top; }
+tr:last-child td { border-bottom:none; }
+.log .entry { border-left:3px solid var(--line-strong); padding:2px 0 2px 12px; margin:12px 0; }
+.log .entry.ok { border-color:var(--green); } .log .entry.skip { border-color:var(--faint); } .log .entry.unrec { border-color:var(--amber); }
+.log .meta { font-size:12.5px; color:var(--muted); }
+.log ul { margin:4px 0 0 18px; padding:0; } .log li { margin:2px 0; }
+.attn-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 10px; border:1px solid var(--amber-line);
+  background:var(--amber-soft); border-radius:var(--r); margin-top:8px; font-size:13px; }
+.empty { padding:18px; text-align:center; color:var(--muted); border:1px dashed var(--line-strong); border-radius:var(--rp); }
+.cols { display:grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); gap:18px; align-items:start; }
+.stackv > * + * { margin-top:16px; }
+.sticky { position:sticky; top:12px; }
+.kv { display:grid; grid-template-columns: auto 1fr; gap:4px 12px; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="top"><b>fleet-board</b>
+  <nav><a href="#">Board</a><a class="on" href="#">Epics</a></nav>
+  <span class="faint" style="margin-left:auto">owner/repo</span></div>
+
+<div class="note">The layout the owner chose on 2026-12-12 for C569 (plan Task 7 of docs/plans/2026-11-18-epics-cards.md): the epics list, and the epic page with the cards and the as-built log on the left and the intent and design pinned on the right, attention entries at the top. The data is made up to show every element; the plan and the card's acceptance decide behaviour, this file decides only the arrangement.</div>
+
+<div class="tabs">
+  <button class="on" data-v="list">Epics list</button>
+  <button data-v="page">Epic page</button>
+  <button data-v="empty">Epic with no cards</button>
+</div>
+
+<!-- ============ LIST ============ -->
+<section class="view on" id="v-list">
+  <div class="listhead"><h1>Epics</h1><button class="btn primary">New epic</button></div>
+
+  <div class="erow">
+    <div class="id">E1</div>
+    <div><div class="t"><a href="#">Epics: the board, the Architect and the cards plan</a></div>
+      <div class="sub">20 cards</div></div>
+    <div><div class="bar"><span class="p-done" style="width:25%"></span><span class="p-flight" style="width:10%"></span><span class="p-ready" style="width:5%"></span><span class="p-blocked" style="width:5%"></span><span class="p-waiting" style="width:55%"></span></div>
+      <div class="legend"><span><i class="p-done"></i>5 done</span><span><i class="p-flight"></i>2 in flight</span><span><i class="p-ready"></i>1 ready</span><span><i class="p-blocked"></i>1 blocked</span><span><i class="p-waiting"></i>11 waiting</span></div></div>
+  </div>
+
+  <div class="erow">
+    <div class="id">E2</div>
+    <div><div class="t"><a href="#">Stacked pull requests on provider runners</a> <span class="chip attn">needs attention · 1</span></div>
+      <div class="sub">4 cards</div></div>
+    <div><div class="bar"><span class="p-done" style="width:50%"></span><span class="p-blocked" style="width:25%"></span><span class="p-waiting" style="width:25%"></span></div>
+      <div class="legend"><span><i class="p-done"></i>2 done</span><span><i class="p-blocked"></i>1 blocked</span><span><i class="p-waiting"></i>1 waiting</span></div></div>
+  </div>
+
+  <div class="erow">
+    <div class="id">E3</div>
+    <div><div class="t"><a href="#">Board page on phones</a></div>
+      <div class="sub">No cards yet</div></div>
+    <div><div class="bar"></div><div class="legend"><span>No cards yet</span></div></div>
+  </div>
+
+  <button class="btn toggle" type="button">▸ Show complete and closed epics</button>
+
+  <h2>New epic (the form the button opens)</h2>
+  <div class="form">
+    <label for="ne-title">Title</label><input id="ne-title" value="Board page on phones">
+    <label for="ne-intent">Intent: what the whole change is for. A session never changes it.</label>
+    <textarea id="ne-intent" rows="3">The board page is usable on a phone: read cards, move them, and answer a Waiting for a person question.</textarea>
+    <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end"><button class="btn">Cancel</button><button class="btn primary">Create epic</button></div>
+  </div>
+</section>
+
+<!-- ============ PAGE B ============ -->
+<section class="view" id="v-page">
+  <div class="ehead">
+    <div><div class="muted mono">E1</div><h1>Epics: the board, the Architect and the cards plan</h1>
+      <span class="chip open">open</span> <span class="muted" style="font-size:13px">· 20 cards</span></div>
+    <div class="actions"><button class="btn">Close epic</button></div>
+  </div>
+  <div style="margin:12px 0 18px;max-width:520px"><div class="bar"><span class="p-done" style="width:25%"></span><span class="p-flight" style="width:10%"></span><span class="p-ready" style="width:5%"></span><span class="p-blocked" style="width:5%"></span><span class="p-waiting" style="width:55%"></span></div>
+    <div class="legend"><span><i class="p-done"></i>5 done</span><span><i class="p-flight"></i>2 in flight</span><span><i class="p-ready"></i>1 ready</span><span><i class="p-blocked"></i>1 blocked</span><span><i class="p-waiting"></i>11 waiting</span></div></div>
+
+  <div class="attn-row" style="margin:0 0 16px"><span><b>Needs attention:</b> not recorded: the record session failed 3 times · <a href="#">C572</a> · Dec 13</span><button class="btn">Clear</button></div>
+
+  <div class="cols">
+    <div class="stackv">
+      <div class="box" style="padding:10px 8px 4px"><div class="hd" style="padding:0 8px"><b>Cards</b><span class="muted" style="font-size:12.5px">20</span></div>
+      <table><thead><tr><th>Card</th><th>Title</th><th>State</th><th>Progress</th><th>Pull request</th><th>Depends on</th><th>Stacked on</th></tr></thead><tbody>
+        <tr><td><a href="#">C567</a></td><td>The Architect's config keys and persona path</td><td>Done</td><td><span class="chip done">done</span></td><td><a href="#">#590</a></td><td class="faint">none</td><td class="faint">none</td></tr>
+        <tr><td><a href="#">C568</a></td><td>The Architect in the usage ledger</td><td>Done</td><td><span class="chip done">done</span></td><td><a href="#">#591</a></td><td class="faint">none</td><td class="faint">none</td></tr>
+        <tr><td><a href="#">C571</a></td><td>The Architect on the page, in the routes and in the test names</td><td>In Review</td><td><span class="chip flight">in flight</span></td><td><a href="#">#594</a></td><td>C567, C568</td><td class="faint">none</td></tr>
+        <tr><td><a href="#">C569</a></td><td>The epics list and the epic page</td><td>Blocked</td><td><span class="chip blocked">blocked</span></td><td class="faint">none</td><td class="faint">none</td><td class="faint">none</td></tr>
+        <tr><td><a href="#">C574</a></td><td>Chat replies render as markdown</td><td>In Progress</td><td><span class="chip flight">in flight</span></td><td><a href="#">#595</a></td><td>C571</td><td><span class="chip stack">C571</span></td></tr>
+        <tr><td><a href="#">C575</a></td><td>Conversations last and are listed</td><td>Backlog</td><td><span class="chip">waiting</span></td><td class="faint">none</td><td>C571</td><td class="faint">none</td></tr>
+        <tr><td><a href="#">C588</a></td><td>A child in another repository</td><td>Ready</td><td><span class="chip ready">ready</span></td><td><a href="#" title="links to that repository's pull request">example/app#31</a></td><td class="faint">none</td><td class="faint">none</td></tr>
+        <tr><td colspan="7" class="faint">(13 more rows, left out of this mockup; the page lists every child)</td></tr>
+      </tbody></table></div>
+
+      <div class="box log"><div class="hd"><b>As built</b><span class="muted" style="font-size:12.5px">newest first</span></div>
+        <div class="entry unrec"><div><a href="#">C572</a> · <a href="#">#593</a> · <span class="meta">Dec 13</span> · <span class="chip attn">not recorded</span></div>
+          <div class="muted">The record session failed 3 times.</div></div>
+        <div class="entry ok"><div><a href="#">C568</a> · <a href="#">#591</a> · <span class="meta">Dec 13 · design revision 2</span></div>
+          <div>Ledger lines of kind planner are read as architect; the usage reply and the token strip say Architect.</div>
+          <ul><li><b>Decision:</b> no stored line is rewritten.</li><li><b>Departure:</b> the import preview keeps its own action name.</li></ul></div>
+        <div class="entry skip"><div><a href="#">C570</a> · <a href="#">#592</a> · <span class="meta">Dec 12</span> · <span class="chip">skipped</span></div>
+          <div class="muted">pull request was closed without merging</div></div>
+        <div class="entry ok"><div><a href="#">C567</a> · <a href="#">#590</a> · <span class="meta">Dec 12 · design revision 1</span></div>
+          <div>architect.* keys with planner.* as a fallback.</div>
+          <ul><li><b>Decision:</b> one warning per run, not per key read.</li></ul></div>
+      </div>
+    </div>
+
+    <div class="stackv sticky">
+      <div class="box"><div class="hd"><b>Intent</b><button class="btn">Edit</button></div>
+        Finish epics (C464): build docs/plans/2026-11-18-epics-cards.md on the core that is merged.</div>
+      <div class="box design"><div class="hd"><b>Design · revision 2</b><select aria-label="Design revision"><option>revision 2 (current)</option><option>revision 1</option></select></div>
+        <h4>Naming</h4><p>The chat role is the Architect everywhere a person reads it. <code>planner.*</code> keys are still read, with one warning per run.</p>
+        <h4>Board server</h4><ul><li>Writes only through scripts.</li><li>Conversations live under the epic once one exists.</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ EMPTY ============ -->
+<section class="view" id="v-empty">
+  <div class="ehead">
+    <div><div class="muted mono">E3</div><h1>Board page on phones</h1>
+      <span class="chip open">open</span> <span class="muted" style="font-size:13px">· 0 cards</span></div>
+    <div class="actions"><button class="btn">Close epic</button></div>
+  </div>
+  <div style="margin:12px 0 18px;max-width:520px"><div class="bar"></div></div>
+  <div class="cols">
+    <div class="stackv">
+      <div class="box"><div class="hd"><b>Cards</b></div><div class="empty">No cards yet</div></div>
+      <div class="box"><div class="hd"><b>As built</b></div><div class="empty">Nothing recorded yet</div></div>
+    </div>
+    <div class="stackv sticky">
+      <div class="box"><div class="hd"><b>Intent</b><button class="btn">Edit</button></div>The board page is usable on a phone: read cards, move them, and answer a Waiting for a person question.</div>
+      <div class="box"><div class="hd"><b>Design</b></div><span class="muted">No design yet.</span></div>
+    </div>
+  </div>
+</section>
+
+<script>
+document.querySelectorAll('.tabs button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+    document.querySelectorAll('section.view').forEach(function (s) { s.classList.toggle('on', s.id === 'v-' + b.dataset.v); });
+  });
+});
+</script>
+</body>
+</html>
