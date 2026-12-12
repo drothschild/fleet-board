@@ -152,10 +152,10 @@ setup_case() {
 echo "Test: status.sh"
 echo ""
 
-LINE12='  #12 Add subtract · round 2 · PR #34 · sonnet/opus'
-LINE14='  #14 Fix divide · round 1 · PR #40 · opus/opus'
-LINE15='  #15 Parse flags · round — · PR — · —/—'
-LINE20='  #20 Later thing · round — · PR — · —/—'
+LINE12='  C12 Add subtract · round 2 · PR #34 · sonnet/opus'
+LINE14='  C14 Fix divide · round 1 · PR #40 · opus/opus'
+LINE15='  C15 Parse flags · round — · PR — · —/—'
+LINE20='  C20 Later thing · round — · PR — · —/—'
 
 # ---------------------------------------------------------------------------
 setup_case
@@ -209,7 +209,7 @@ assert_stdout_exact "merging: its own section between in_review and human_qa" "$
   in_review "$LINE12" "$LINE14" \
   review_documentation '  (none)' \
   review_blast_radius '  (none)' \
-  merging '  #16 Ship it · round 1 · PR #44 · sonnet/opus' \
+  merging '  C16 Ship it · round 1 · PR #44 · sonnet/opus' \
   human_qa '  (none)' \
   blocked "$LINE15")"
 
@@ -256,7 +256,7 @@ ready_card 30 "Needs api" "${ACC}## Depends on
 run_check "$SCRIPT"
 assert_exit "waiting: exit" 0
 assert_stdout_contains "waiting: the unmet dependency and its state follow the card" \
-  "$(printf 'ready\n  #30 Needs api · round — · PR — · —/— · waits for acme/toy#22 (backlog)')"
+  "$(printf 'ready\n  C30 Needs api · round — · PR — · —/— · waits for acme/toy#22 (backlog)')"
 
 setup_case
 ready_card 30 "Needs api" "${ACC}## Depends on
@@ -264,7 +264,7 @@ ready_card 30 "Needs api" "${ACC}## Depends on
 "
 run_check "$SCRIPT"
 assert_exit "dependencies met: exit" 0
-assert_stdout_contains "dependencies met: no waiting reason" "$(printf 'ready\n  #30 Needs api · round — · PR — · —/—\n')"
+assert_stdout_contains "dependencies met: no waiting reason" "$(printf 'ready\n  C30 Needs api · round — · PR — · —/—\n')"
 assert_stdout_not_contains "dependencies met: no waiting reason text" "waits for"
 
 setup_case
@@ -274,7 +274,7 @@ ready_card 30 "Needs api" "${ACC}## Depends on
 printf 'issue view 99 --repo acme/toy --json state,stateReason\t1\t-\n' | cat - "$ROUTES" > "$FAKE_GH_DIR/r2" && mv "$FAKE_GH_DIR/r2" "$ROUTES"
 run_check "$SCRIPT"
 assert_exit "dependency lookup failure: exit 1" 1
-assert_stdout_contains "dependency lookup failure: the card is marked" "  #30 Needs api · round — · PR — · —/— · dependencies unreadable"
+assert_stdout_contains "dependency lookup failure: the card is marked" "  C30 Needs api · round — · PR — · —/— · dependencies unreadable"
 
 # A body bigger than the pipe buffer still shows the waiting reason
 setup_case
@@ -534,9 +534,9 @@ assert_stdout_exact "stages: sections after in_review in config order, both card
   ready '  (none)' \
   in_progress '  (none)' \
   in_review "$LINE12" \
-  review_security '  #14 Fix divide · round 1 · PR #40 · sonnet/acme:security-reviewer@opus' \
+  review_security '  C14 Fix divide · round 1 · PR #40 · sonnet/acme:security-reviewer@opus' \
   review_ux '  (none)' \
-  review_compliance '  #15 Audit log · round 2 · PR #41 · sonnet/openai:gpt-test' \
+  review_compliance '  C15 Audit log · round 2 · PR #41 · sonnet/openai:gpt-test' \
   review_documentation '  (none)' \
   review_blast_radius '  (none)' \
   merging '  (none)' \
@@ -583,7 +583,7 @@ card 12 "Add subtract" fleet:in_review \
   "{\"state\":\"in_review\",\"round\":2,\"pr\":34,\"models\":{\"implementor\":\"sonnet\",\"reviewer\":\"opus\",\"fixer\":\"sonnet\"},\"stack\":$STK}"
 run_check "$SCRIPT"
 assert_exit "stacked: exit" 0
-assert_stdout_contains "status.sh shows stacked on #11 for a card whose note has stack" "$LINE12 · stacked on #11"
+assert_stdout_contains "status.sh shows stacked on C11 for a card whose note has stack" "$LINE12 · stacked on C11"
 assert_stdout_not_contains "stacked: no attention text when stack.attention is null" "landing needs attention"
 assert_stdout_contains "status.sh prints the line of a card without stack exactly as before" "$(printf '%s\n' "$LINE14")"
 assert_stdout_not_contains "an unstacked card's line has no stacked text" "$LINE14 · stacked"
@@ -592,7 +592,7 @@ setup_case
 card 12 "Add subtract" fleet:in_review \
   "{\"state\":\"in_review\",\"round\":2,\"pr\":34,\"models\":{\"implementor\":\"sonnet\",\"reviewer\":\"opus\",\"fixer\":\"sonnet\"},\"stack\":$STK_ATT}"
 run_check "$SCRIPT"
-assert_stdout_contains "status.sh shows landing needs attention: <reason> when stack.attention is set" "$LINE12 · stacked on #11 · landing needs attention: parent closed unmerged"
+assert_stdout_contains "status.sh shows landing needs attention: <reason> when stack.attention is set" "$LINE12 · stacked on C11 · landing needs attention: parent closed unmerged"
 
 echo "-----------------------------------"
 printf 'passed: %d   failed: %d\n' "$PASS" "$FAIL"
