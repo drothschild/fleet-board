@@ -68,7 +68,7 @@ echo "Test: architect provider and model config keys"
 
 make_repo ''
 run_config
-if [ "$(printf '%s' "$LAST_OUT" | jq -c '.architect')" = '{"model":null,"persona":null,"persona_append":null,"provider":"claude"}' ]; then pass "defaults: architect.provider claude, model, persona and persona_append null"; else fail "defaults: architect.provider claude, model, persona and persona_append null" "got '$LAST_OUT'"; fi
+if [ "$(printf '%s' "$LAST_OUT" | jq -cS '.architect')" = '{"model":null,"persona":null,"persona_append":null,"provider":"claude"}' ]; then pass "defaults: architect.provider claude, model, persona and persona_append null"; else fail "defaults: architect.provider claude, model, persona and persona_append null" "got '$LAST_OUT'"; fi
 if [ "$(printf '%s' "$LAST_OUT" | jq 'has("planner")')" = "false" ]; then pass "defaults: no planner key is printed"; else fail "defaults: no planner key is printed" "planner present"; fi
 if [ -z "$LAST_ERR" ]; then pass "defaults: no warning"; else fail "defaults: no warning" "$LAST_ERR"; fi
 
