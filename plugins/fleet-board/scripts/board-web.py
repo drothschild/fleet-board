@@ -163,11 +163,11 @@ def states(cfg: dict) -> list:
 
 
 def resolve_persona(root: str, cfg: dict):
-    """(text, warning): the planner.persona file under root when it exists, else
-    the shipped default persona, followed by the planner.persona_append file when
+    """(text, warning): the architect.persona file under root when it exists, else
+    the shipped default persona, followed by the architect.persona_append file when
     set. warning names a configured path that is missing."""
-    default = Path(__file__).resolve().parent.parent / "skills" / "planner" / "references" / "persona.md"
-    planner = cfg.get("planner") or {}
+    default = Path(__file__).resolve().parent.parent / "skills" / "architect" / "references" / "persona.md"
+    planner = cfg.get("architect") or {}
     configured = planner.get("persona")
     warnings = []
     text = None
@@ -178,7 +178,7 @@ def resolve_persona(root: str, cfg: dict):
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
-            warnings.append("planner.persona file not found: %s; using the shipped default persona" % configured)
+            warnings.append("architect.persona file not found: %s; using the shipped default persona" % configured)
     if text is None:
         text = default.read_text(encoding="utf-8")
     extra_path = planner.get("persona_append")
@@ -189,7 +189,7 @@ def resolve_persona(root: str, cfg: dict):
         try:
             text = text.rstrip("\n") + "\n\n" + path.read_text(encoding="utf-8")
         except OSError:
-            warnings.append("planner.persona_append file not found: %s; prompt left unchanged" % extra_path)
+            warnings.append("architect.persona_append file not found: %s; prompt left unchanged" % extra_path)
     return text, ("; ".join(warnings) or None)
 
 
@@ -809,7 +809,7 @@ def start_planner() -> str:
         pdir.mkdir(parents=True, mode=0o700)
         os.chmod(str(pdir), 0o700)
         write_private_atomic(pdir / "transcript.json", "[]")
-        provider = "codex" if (cfg.get("planner") or {}).get("provider") == "codex" else "claude"
+        provider = "codex" if (cfg.get("architect") or {}).get("provider") == "codex" else "claude"
         write_private_atomic(pdir / "meta.json", json.dumps({"provider": provider}))
     return id
 
@@ -834,7 +834,7 @@ def record_planner_usage(action: str, stream_path: Path, ended_at: str = None, s
     try:
         cfg, _ = ctx()
         if provider == "codex":
-            use = codex_usage(codex_events(stream_path), (cfg.get("planner") or {}).get("model"))
+            use = codex_usage(codex_events(stream_path), (cfg.get("architect") or {}).get("model"))
         else:
             _text, use, _err, _sub, _sid, _mode = supervisor_roles.parse_stream(stream_path)
         supervisor_usage.append(APP["root"], {
@@ -949,7 +949,7 @@ def run_research(question: str, cfg: dict, out_path: Path, err_path: Path, max_t
         "--max-turns", str(max_turns),
         "--append-system-prompt", RESEARCH_PERSONA,
     ]
-    model = (cfg.get("planner") or {}).get("model")
+    model = (cfg.get("architect") or {}).get("model")
     if model:
         argv += ["--model", str(model)]
     argv.append(question)
@@ -1075,7 +1075,7 @@ def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str) -> lis
         "--max-turns", str((cfg.get("limits") or {}).get("max_turns") or 200),
         "--append-system-prompt", persona,
     ]
-    model = (cfg.get("planner") or {}).get("model")
+    model = (cfg.get("architect") or {}).get("model")
     if model:
         argv += ["--model", str(model)]
     if meta.get("session_id"):
@@ -1099,10 +1099,10 @@ def send_planner_message(id: str, text: str):
         n = len(read_turns(pdir))
         reply_path = pdir / ("reply-%d.txt" % n)
         # a chat keeps the provider it started with; chats without a recorded provider follow the config
-        provider = meta.get("provider") or (cfg.get("planner") or {}).get("provider")
+        provider = meta.get("provider") or (cfg.get("architect") or {}).get("provider")
         codex = provider == "codex"
         if codex:
-            model = (cfg.get("planner") or {}).get("model")
+            model = (cfg.get("architect") or {}).get("model")
             codex_bin = os.environ.get("FLEET_BOARD_CODEX") or "codex"
             if meta.get("thread_id"):
                 argv = [codex_bin, "exec", "resume", "--json", "-c", 'sandbox_mode="read-only"']

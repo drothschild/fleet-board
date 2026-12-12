@@ -127,6 +127,15 @@ if [ -n "$REMOVED" ]; then
   exit 5
 fi
 
+# planner.* became architect.*: read a planner key when its architect key is absent, one warning each.
+for k in persona persona_append provider model; do
+  if [ "$(jq -r --arg k "$k" '(.planner | type) == "object" and (.planner | has($k)) and ((.architect | type) != "object" or (.architect | has($k) | not))' <<<"$PARSED")" = true ]; then
+    echo "fleet-board: warning: planner.$k is now architect.$k" >&2
+    PARSED="$(jq -c --arg k "$k" '.architect = (if (.architect | type) == "object" then .architect else {} end) | .architect[$k] = .planner[$k]' <<<"$PARSED")"
+  fi
+done
+PARSED="$(jq -c 'if (.planner | type) == "object" then del(.planner) else . end' <<<"$PARSED")"
+
 # Merge with defaults
 MERGED="$(jq -c -n --slurpfile d "$HERE/config-defaults.json" '$d[0] * input' <(echo "$PARSED"))" || {
   echo "config.sh: invalid config: failed to merge with defaults" >&2
@@ -427,10 +436,10 @@ VALIDATION_SCRIPT='
       (if (.models | type) == "object" then
         (if (.models.escalation | type) != "null" and ((.models.escalation | type) != "string" or .models.escalation == "") then "models.escalation must be null or a non-empty string" else empty end)
       else empty end),
-      (if (.planner | type) == "object" then
-        (if (.planner.provider | type) != "string" or (.planner.provider as $p | ($p == "claude" or $p == "codex") | not) then "planner.provider must be claude or codex" else empty end),
-        (if (.planner.model | type) != "null" and (.planner.model | type) != "string" then "planner.model must be a string or null" else empty end),
-        (if .planner.persona_append != null and (.planner.persona_append | type) != "string" then "planner.persona_append must be null or a string" else empty end)
+      (if (.architect | type) == "object" then
+        (if (.architect.provider | type) != "string" or (.architect.provider as $p | ($p == "claude" or $p == "codex") | not) then "architect.provider must be claude or codex" else empty end),
+        (if (.architect.model | type) != "null" and (.architect.model | type) != "string" then "architect.model must be a string or null" else empty end),
+        (if .architect.persona_append != null and (.architect.persona_append | type) != "string" then "architect.persona_append must be null or a string" else empty end)
       else empty end),
       (if (.followups | type) != "object" then "followups must be an object"
        elif (.followups.status | type) != "string" or (.followups.status as $s | ($s == "ready" or $s == "backlog") | not) then "followups.status must be ready or backlog"
