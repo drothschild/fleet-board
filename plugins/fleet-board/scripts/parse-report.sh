@@ -353,7 +353,7 @@ sec == "For the card" {
 }
 role == "checker" && (sec == "Card" || sec == "Evidence" || sec == "What changed" || sec == "Proposed scope" || sec == "Proposed acceptance" || sec == "Why" || sec == "Repro") {
   if (t == "") next
-  if (sec == "Card") { rest = line; while (match(rest, /#[0-9]+/)) { print "cnum\t" substr(rest, RSTART + 1, RLENGTH - 1); rest = substr(rest, RSTART + RLENGTH) } }
+  if (sec == "Card") { rest = line; while (match(rest, /[#C][0-9]+/)) { print "cnum\t" substr(rest, RSTART + 1, RLENGTH - 1); rest = substr(rest, RSTART + RLENGTH) } }
   else if (sec == "Evidence") print "evl\t" t
   else if (sec == "What changed") print "wch\t" t
   else if (sec == "Proposed scope") print "psc\t" t

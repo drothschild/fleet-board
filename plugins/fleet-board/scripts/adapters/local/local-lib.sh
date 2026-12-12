@@ -112,9 +112,9 @@ fl_next_number() {
 # Removes the FIRST "## Acceptance" and the FIRST "## Depends on" section that
 # sit outside code fences (a section runs to the next heading); a repeat of
 # either heading, or one inside a fence, stays in the body as prose. Bullets
-# lose their "- " and are trimmed; "#n" and "<repo>#n" (repo defaults to board.repo) become numbers in
+# lose their "- " and are trimmed; "#n", "Cn", "<repo>#n" and "<repo>Cn" (repo defaults to board.repo) become numbers in
 # blocked_by, any other dependency entry goes to outside, except an entry that
-# starts with "#n" or "<repo>#n" and has more text after it: that goes to bad. A body with neither
+# starts with "#n", "Cn", "<repo>#n" or "<repo>Cn" and has more text after it: that goes to bad. A body with neither
 # section comes back byte for byte.
 fl_split_body() {
   jq -n --rawfile b "$1" --arg repo "${2:-$(fb_cfg board.repo)}" '
@@ -127,15 +127,15 @@ fl_split_body() {
       elif .sec == "dep" then .dep += [$l | trim]
       else .body += [$l] end;
     def ref:
-      if test("^#[0-9]+$") then {n: (.[1:] | tonumber)}
-      elif test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+$")
-           and ((split("#")[0] | ascii_downcase) == ($repo | ascii_downcase))
-        then {n: (split("#")[1] | tonumber)}
+      (capture("^(?<r>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)[#C](?<n>[0-9]+)$") // null) as $q
+      | if test("^[#C][0-9]+$") then {n: (.[1:] | tonumber)}
+      elif $q != null and ($q.r | ascii_downcase) == ($repo | ascii_downcase)
+        then {n: ($q.n | tonumber)}
       else {o: .} end;
     def badref:
-      (test("^#[0-9]+[^0-9]") and (test("^#[0-9]+$") | not))
-      or (test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+[^0-9]")
-          and ((split("#")[0] | ascii_downcase) == ($repo | ascii_downcase)));
+      (test("^[#C][0-9]+[^0-9]") and (test("^[#C][0-9]+$") | not))
+      or ((capture("^(?<r>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)[#C][0-9]+[^0-9]") // null) as $q
+          | $q != null and ($q.r | ascii_downcase) == ($repo | ascii_downcase));
     ($b | split("\n")) as $lines
     | reduce $lines[] as $l ({fence: false, sec: null, sa: false, sd: false, hit: false, body: [], acc: [], dep: []};
         if ($l | test("^[ ]{0,3}(```|~~~)")) then

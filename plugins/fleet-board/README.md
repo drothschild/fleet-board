@@ -307,7 +307,7 @@ The board is always local: cards are JSON files under `<repo>/.fleet-board/`, wh
 | `blocked_by` | card numbers on this board | the dependency gate, `/fleet-board:status`, the card face |
 | `pr_url` | the card's PR | the card face and drawer |
 
-`board-read.sh <n>` prints them next to the prose body. `pr_url` follows the manager note's `pr`: when the note records a PR, the card gets its URL; a URL you set yourself in the drawer is kept until a note names a different PR. A body you give `board-create.sh` or import with `## Acceptance` and `## Depends on` sections is split into the fields, so plans written the old way still import.
+`board-read.sh <n>` prints them next to the prose body. `pr_url` follows the manager note's `pr`: when the note records a PR, the card gets its URL; a URL you set yourself in the drawer is kept until a note names a different PR. A body you give `board-create.sh` or import with `## Acceptance` and `## Depends on` sections is split into the fields, so plans written the old way still import. The board page and `status.sh` write a card as `C<n>` (a pull request stays `#<n>`); a dependency written `C<n>` or `#<n>` is read the same, and so is a card number typed into the drawer.
 
 Open the page from anywhere in the repo:
 

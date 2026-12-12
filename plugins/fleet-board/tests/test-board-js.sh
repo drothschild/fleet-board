@@ -95,7 +95,7 @@ NODE
 node "$HDR_JS" "$JS" || FAIL=$((FAIL + 1))
 rm -f "$HDR_JS"
 
-# Drawer: stacked on #<parent>, and the attention text.
+# Drawer: stacked on C<parent>, and the attention text.
 STK_JS="$(mktemp)"
 cat >"$STK_JS" <<'NODE'
 "use strict";
@@ -123,9 +123,9 @@ async function drawerText(card) {
   return el && !el.hidden ? allText(el) : "";
 }
 (async () => {
-  await test("the drawer renders stacked on #11 for stacked_on 11", async () => {
+  await test("the drawer renders stacked on C11 for stacked_on 11", async () => {
     const t = await drawerText(mk(1, {stacked_on: 11, stack_attention: null}));
-    assert.ok(t.includes("stacked on #11"), t);
+    assert.ok(t.includes("stacked on C11"), t);
   });
   await test("the drawer Stacked on link opens the parent's drawer", async () => {
     const urls = [];
@@ -141,7 +141,7 @@ async function drawerText(card) {
     await h.ctx.openDrawer(1);
     await h.flush();
     const link = h.$("dr-stack-link");
-    assert.equal(link.textContent.trim(), "#11");
+    assert.equal(link.textContent.trim(), "C11");
     const before = urls.filter(u => u === "/api/cards/11").length;
     for (const fn of link.listeners.click || []) fn({preventDefault() {}, stopPropagation() {}, currentTarget: link, target: link});
     await h.flush();
@@ -160,9 +160,9 @@ async function drawerText(card) {
     return h.ctx.renderCard(mk(2, {blocked: true, blocked_by: [11], open_blockers: [11], ...extra}), "acme/toy");
   };
   const lines = li => li.all().filter(n => n.classList.contains("card-meta"));
-  await test("A card tile for a card with stacked_on set shows a stacked on #N line, same class as blocked by, not the amber one", async () => {
+  await test("A card tile for a card with stacked_on set shows a stacked on CN line, same class as blocked by, not the amber one", async () => {
     const li = tile({stacked_on: 11, stack_attention: null});
-    const l = lines(li).filter(n => n.textContent.trim() === "stacked on #11");
+    const l = lines(li).filter(n => n.textContent.trim() === "stacked on C11");
     assert.equal(l.length, 1, lines(li).map(n => n.textContent).join("|"));
     assert.ok(l[0].classList.contains("stacked-on"));
     assert.ok(!l[0].classList.contains("blocked-by"));
@@ -190,7 +190,7 @@ async function drawerText(card) {
     const li = tile({stacked_on: 11, blocked_by: [11, 12], open_blockers: [11, 12]});
     const l = lines(li).filter(n => n.classList.contains("blocked-by"));
     assert.equal(l.length, 1);
-    assert.equal(l[0].textContent.trim(), "blocked by #12");
+    assert.equal(l[0].textContent.trim(), "blocked by C12");
   });
   process.exit(fails ? 1 : 0);
 })();
