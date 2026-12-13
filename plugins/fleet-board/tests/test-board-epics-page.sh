@@ -306,6 +306,10 @@ const epic = extra => ({id: 2, title: "Billing", state: "open", effective_state:
     assert.deepEqual(errors, []);
     assert.ok(text(view).includes("No cards yet"));
     assert.equal(withClass(view, "epic-child").length, 0);
+    const empty = withClass(view, "epic-empty").filter(e => text(e).includes("No cards yet"));
+    assert.equal(empty.length, 1, "the children box shows the empty note");
+    assert.ok(text(empty[0]).includes("No cards yet"));
+    assert.equal(withClass(view, "epic-table").length, 0, "no children table in place of the note");
   });
 
   if (failures.length) { console.log(failures.length + " failed"); process.exit(1); }
