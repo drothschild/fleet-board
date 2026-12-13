@@ -3560,6 +3560,355 @@ async function loadCardTranscripts(d) {
   $("dr-transcripts").replaceChildren(frag);
 }
 
+// --- epics -------------------------------------------------------------------
+
+// The epics list (/epics) and the epic page (/epics/<id>) fill #epics-view and hide the board.
+// Every string from an epic is set as text, never as HTML.
+const EPIC_PROGRESS = ["done", "in_flight", "ready", "blocked", "waiting", "dropped"];
+const EPIC_PROGRESS_NAME = { done: "done", in_flight: "in flight", ready: "ready", blocked: "blocked", waiting: "waiting", dropped: "dropped" };
+S.epicsAll = false;
+S.epicsSeq = 0; // the newest epics request; an older reply is dropped
+
+function epicLink(href, text, cls) {
+  const a = el("a", cls, text);
+  a.setAttribute("href", href);
+  return a;
+}
+
+function epicButton(label, cls, onclick) {
+  const b = el("button", "btn" + (cls ? " " + cls : ""), label);
+  b.setAttribute("type", "button");
+  b.addEventListener("click", onclick);
+  return b;
+}
+
+// epicBar(progress): one segment per non-zero progress state, sized by its count, and a legend
+// with the count of each; an epic with no cards gets an empty bar.
+function epicBar(progress) {
+  const wrap = el("div", "epic-progress");
+  const bar = el("div", "epic-bar");
+  const legend = el("div", "epic-legend");
+  let total = 0;
+  EPIC_PROGRESS.forEach(function (k) { total += (progress && progress[k]) || 0; });
+  if (!total) bar.classList.add("epic-bar-empty");
+  EPIC_PROGRESS.forEach(function (k) {
+    const n = (progress && progress[k]) || 0;
+    if (!n) return;
+    const seg = el("span", "epic-seg epic-seg-" + k);
+    seg.dataset.state = k;
+    seg.dataset.count = String(n);
+    seg.style.width = (100 * n / total) + "%";
+    seg.setAttribute("title", n + " " + EPIC_PROGRESS_NAME[k]);
+    bar.appendChild(seg);
+    const item = el("span", "epic-count");
+    item.appendChild(el("i", "epic-seg-" + k));
+    item.appendChild(document.createTextNode(n + " " + EPIC_PROGRESS_NAME[k]));
+    legend.appendChild(item);
+  });
+  wrap.appendChild(bar);
+  wrap.appendChild(total ? legend : el("div", "epic-legend", "No cards yet"));
+  return wrap;
+}
+
+function epicView() {
+  const v = $("epics-view");
+  v.hidden = false;
+  $("board").hidden = true;
+  return v;
+}
+
+function epicError(v, r) {
+  v.replaceChildren(el("p", "epic-error", errorText(r)), epicLink("/epics", "Back to the epics"));
+}
+
+async function showEpicsFromUrl() {
+  const m = /^\/epics(?:\/(\d+))?$/.exec(location.pathname);
+  if (!m) return;
+  const seq = ++S.epicsSeq;
+  epicView();
+  if (m[1]) await showEpicPage(Number(m[1]), seq);
+  else await showEpicList(seq);
+}
+
+async function showEpicList(seq) {
+  const v = epicView();
+  let r;
+  try {
+    r = await api("GET", "/api/epics" + (S.epicsAll ? "?all=1" : ""));
+  } catch (e) {
+    r = { ok: false, status: 0, data: { error: "the board server did not answer" } };
+  }
+  if (seq !== S.epicsSeq) return;
+  if (!r.ok) return epicError(v, r);
+  const rows = Array.isArray(r.data) ? r.data : [];
+  const head = el("div", "epic-head");
+  head.appendChild(el("h2", "epic-heading", "Epics"));
+  head.appendChild(epicButton("New epic", "primary", function () { form.hidden = !form.hidden; }));
+  const form = epicNewForm();
+  const list = el("div", "epic-list");
+  rows.forEach(function (e) {
+    const row = el("div", "epic-row epic-" + e.effective_state);
+    row.appendChild(el("span", "epic-id", "E" + e.id));
+    const main = el("div", "epic-main");
+    main.appendChild(epicLink("/epics/" + e.id, e.title, "epic-title"));
+    if (e.effective_state && e.effective_state !== "open") main.appendChild(el("span", "epic-chip", e.effective_state));
+    if (e.attention) main.appendChild(el("span", "epic-flag", "needs attention · " + e.attention));
+    row.appendChild(main);
+    row.appendChild(epicBar(e.progress));
+    list.appendChild(row);
+  });
+  if (!rows.length) list.appendChild(el("p", "epic-empty", "No epics yet"));
+  const toggle = epicButton((S.epicsAll ? "▾ Hide" : "▸ Show") + " complete and closed epics", "epic-toggle", function () {
+    S.epicsAll = !S.epicsAll;
+    showEpicsFromUrl();
+  });
+  v.replaceChildren(head, form, list, toggle);
+}
+
+function epicNewForm() {
+  const form = el("div", "epic-form");
+  form.hidden = true;
+  const title = el("input", "epic-input");
+  title.setAttribute("aria-label", "Title");
+  title.setAttribute("placeholder", "Title");
+  const intent = el("textarea", "epic-input epic-textarea");
+  intent.setAttribute("aria-label", "Intent");
+  intent.setAttribute("placeholder", "What the change is for");
+  const actions = el("div", "epic-actions");
+  actions.appendChild(epicButton("Cancel", "", function () { form.hidden = true; }));
+  actions.appendChild(epicButton("Create epic", "primary", async function () {
+    if (!title.value.trim()) { showToast("Give the epic a title.", "error"); return; }
+    const r = await writeApi("POST", "/api/epics", { title: title.value, intent: intent.value });
+    if (!r.ok) { showToast(errorText(r), "error"); return; }
+    location.href = "/epics/" + r.data.id;
+  }));
+  [title, intent, actions].forEach(function (n) { form.appendChild(n); });
+  return form;
+}
+
+function epicDate(at) {
+  return typeof at === "string" ? at.slice(0, 10) : "";
+}
+
+async function showEpicPage(id, seq) {
+  const v = epicView();
+  let r;
+  try {
+    r = await api("GET", "/api/epics/" + id);
+  } catch (e) {
+    r = { ok: false, status: 0, data: { error: "the board server did not answer" } };
+  }
+  if (seq !== S.epicsSeq) return;
+  if (!r.ok) return epicError(v, r);
+  const e = r.data;
+  const reload = function () { return showEpicsFromUrl(); };
+  const kids = Array.isArray(e.children) ? e.children : [];
+
+  const head = el("div", "epic-head");
+  const titleBox = el("div", "epic-titlebox");
+  titleBox.appendChild(el("div", "epic-id", "E" + e.id));
+  titleBox.appendChild(el("h2", "epic-heading", e.title));
+  titleBox.appendChild(el("span", "epic-chip epic-state", e.effective_state));
+  head.appendChild(titleBox);
+  const closed = e.state === "closed";
+  head.appendChild(epicButton(closed ? "Reopen epic" : "Close epic", "", async function () {
+    const res = await writeApi("PATCH", "/api/epics/" + e.id, { state: closed ? "open" : "closed" });
+    if (!res.ok) { showToast(errorText(res), "error"); return; }
+    reload();
+  }));
+
+  const bar = epicBar(e.progress);
+  bar.classList.add("epic-page-bar");
+
+  const attention = el("div", "epic-attention");
+  (e.attention || []).forEach(function (a, i) {
+    const row = el("div", "epic-attn");
+    const text = el("span", "epic-attn-text");
+    text.appendChild(el("b", null, "Needs attention: "));
+    text.appendChild(document.createTextNode(String(a.reason || "")));
+    if (a.card) {
+      text.appendChild(document.createTextNode(" · "));
+      text.appendChild(epicLink("/cards/" + a.card, "C" + a.card));
+    }
+    if (a.at) text.appendChild(document.createTextNode(" · " + epicDate(a.at)));
+    row.appendChild(text);
+    row.appendChild(epicButton("Clear", "", async function () {
+      const res = await writeApi("POST", "/api/epics/" + e.id + "/attention/" + i + "/clear", {});
+      if (!res.ok) { showToast(errorText(res), "error"); return; }
+      reload();
+    }));
+    attention.appendChild(row);
+  });
+
+  const cols = el("div", "epic-cols");
+  const left = el("div", "epic-left");
+  const right = el("div", "epic-right");
+  left.appendChild(epicChildren(kids));
+  left.appendChild(epicLog(e, kids));
+  right.appendChild(epicIntent(e, reload));
+  right.appendChild(epicDesign(e));
+  cols.appendChild(left);
+  cols.appendChild(right);
+
+  v.replaceChildren(epicLink("/epics", "← Epics", "epic-back"), head, bar, attention, cols);
+}
+
+function epicChildren(kids) {
+  const box = el("section", "epic-box");
+  box.appendChild(el("h3", "epic-box-title", "Cards"));
+  if (!kids.length) {
+    box.appendChild(el("p", "epic-empty", "No cards yet"));
+    return box;
+  }
+  const table = el("table", "epic-table");
+  const hr = el("tr");
+  ["Card", "Title", "State", "Progress", "Pull request", "Depends on", "Stacked on"].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+  table.appendChild(hr);
+  kids.forEach(function (k) {
+    const tr = el("tr", "epic-child");
+    const num = el("td");
+    num.appendChild(epicLink(k.url || "/cards/" + k.number, "C" + k.number));
+    tr.appendChild(num);
+    tr.appendChild(el("td", null, k.title));
+    tr.appendChild(el("td", null, stateName(k.state)));
+    tr.appendChild(el("td", null, EPIC_PROGRESS_NAME[k.progress] || k.progress));
+    const pr = el("td");
+    if (k.pr_url) {
+      const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(k.pr_url);
+      // a child of another repository names it: owner/name#n
+      const label = m ? (k.repo ? m[1] : "") + "#" + m[2] : "pull request";
+      pr.appendChild(epicLink(k.pr_url, label));
+    } else pr.appendChild(el("span", "epic-none", "none"));
+    tr.appendChild(pr);
+    const dep = el("td");
+    const blockers = Array.isArray(k.blocked_by) ? k.blocked_by : [];
+    if (blockers.length) blockers.forEach(function (b, i) {
+      if (i) dep.appendChild(document.createTextNode(", "));
+      dep.appendChild(epicLink("/cards/" + b, "C" + b));
+    }); else dep.appendChild(el("span", "epic-none", "none"));
+    tr.appendChild(dep);
+    const st = el("td");
+    if (k.stacked_on) st.appendChild(epicLink("/cards/" + k.stacked_on, "C" + k.stacked_on, "epic-chip epic-stack"));
+    else st.appendChild(el("span", "epic-none", "none"));
+    tr.appendChild(st);
+    table.appendChild(tr);
+  });
+  box.appendChild(table);
+  return box;
+}
+
+// epicLog(e, kids): the as-built log, newest first. An unrecorded entry says "not recorded"; a
+// skipped one says why.
+function epicLog(e, kids) {
+  const box = el("section", "epic-box");
+  box.appendChild(el("h3", "epic-box-title", "As built"));
+  const log = (Array.isArray(e.log) ? e.log : []).slice().sort(function (a, b) {
+    return String(b.at || "") < String(a.at || "") ? -1 : String(b.at || "") > String(a.at || "") ? 1 : 0;
+  });
+  if (!log.length) box.appendChild(el("p", "epic-empty", "Nothing recorded yet"));
+  log.forEach(function (g) {
+    const entry = el("div", "epic-log-entry");
+    const meta = el("div", "epic-log-meta");
+    meta.appendChild(epicLink("/cards/" + g.card, "C" + g.card));
+    const kid = kids.filter(function (k) { return k.number === g.card; })[0];
+    if (g.pr) {
+      meta.appendChild(document.createTextNode(" · "));
+      meta.appendChild(kid && kid.pr_url ? epicLink(kid.pr_url, "#" + g.pr) : el("span", null, "#" + g.pr));
+    }
+    if (g.at) meta.appendChild(document.createTextNode(" · " + epicDate(g.at)));
+    entry.appendChild(meta);
+    if (g.unrecorded) {
+      entry.classList.add("epic-log-unrecorded");
+      entry.appendChild(el("span", "epic-chip epic-attn-chip", "not recorded"));
+    } else if (typeof g.skipped === "string") {
+      entry.classList.add("epic-log-skipped");
+      entry.appendChild(el("span", "epic-chip", "skipped"));
+      entry.appendChild(el("p", "epic-muted", g.skipped));
+    } else {
+      entry.appendChild(el("p", "epic-built", g.built));
+      [["Decisions", g.decisions], ["Departures", g.departures]].forEach(function (pair) {
+        if (!Array.isArray(pair[1]) || !pair[1].length) return;
+        entry.appendChild(el("div", "epic-log-label", pair[0]));
+        const ul = el("ul", "epic-log-list");
+        pair[1].forEach(function (t) { ul.appendChild(el("li", null, t)); });
+        entry.appendChild(ul);
+      });
+    }
+    box.appendChild(entry);
+  });
+  return box;
+}
+
+function epicIntent(e, reload) {
+  const box = el("section", "epic-box epic-intent");
+  const head = el("div", "epic-box-head");
+  head.appendChild(el("h3", "epic-box-title", "Intent"));
+  const text = el("p", "epic-intent-text", e.intent || "");
+  const edit = el("div", "epic-form");
+  edit.hidden = true;
+  const area = el("textarea", "epic-input epic-textarea");
+  area.setAttribute("aria-label", "Intent");
+  area.value = e.intent || "";
+  const actions = el("div", "epic-actions");
+  actions.appendChild(epicButton("Cancel", "", function () { edit.hidden = true; text.hidden = false; }));
+  actions.appendChild(epicButton("Save", "primary", async function () {
+    const res = await writeApi("PATCH", "/api/epics/" + e.id, { intent: area.value });
+    if (!res.ok) { showToast(errorText(res), "error"); return; }
+    reload();
+  }));
+  edit.appendChild(area);
+  edit.appendChild(actions);
+  head.appendChild(epicButton("Edit", "epic-edit", function () { edit.hidden = false; text.hidden = true; }));
+  box.appendChild(head);
+  box.appendChild(text);
+  box.appendChild(edit);
+  return box;
+}
+
+function epicDesign(e) {
+  const box = el("section", "epic-box epic-design-box");
+  const head = el("div", "epic-box-head");
+  head.appendChild(el("h3", "epic-box-title", "Design"));
+  const rev = el("span", "epic-rev", "revision " + e.design_rev);
+  head.appendChild(rev);
+  const body = el("div", "epic-design");
+  const show = function (text, label) {
+    rev.textContent = label;
+    body.replaceChildren(md(text));
+  };
+  if (e.design_rev > 1) {
+    const menu = el("select", "epic-rev-menu");
+    menu.setAttribute("aria-label", "Earlier revisions");
+    const cur = el("option", null, "revision " + e.design_rev + " (current)");
+    cur.value = "";
+    menu.appendChild(cur);
+    for (let n = e.design_rev - 1; n >= 1; n--) {
+      const o = el("option", null, "revision " + n);
+      o.value = String(n);
+      menu.appendChild(o);
+    }
+    menu.addEventListener("change", async function () {
+      if (!menu.value) { show(e.design, "revision " + e.design_rev); return; }
+      let text;
+      try {
+        const res = await fetch("/api/epics/" + e.id + "/revisions/" + menu.value);
+        if (!res.ok) throw new Error("revision " + menu.value + " is not available");
+        text = await res.text();
+      } catch (err) {
+        showToast(String(err.message || err), "error");
+        return;
+      }
+      show(text, "revision " + menu.value);
+    });
+    head.appendChild(menu);
+  }
+  box.appendChild(head);
+  if (e.design) body.appendChild(md(e.design));
+  else body.appendChild(el("p", "epic-empty", "No design yet"));
+  box.appendChild(body);
+  return box;
+}
+
 // --- start -------------------------------------------------------------------
 
 function init() {
@@ -3576,6 +3925,7 @@ function init() {
   bindImport();
   bindPlanner();
   fetchBoard().then(drawerFromUrl);
+  showEpicsFromUrl();
   detectSupervisor();
 }
 
