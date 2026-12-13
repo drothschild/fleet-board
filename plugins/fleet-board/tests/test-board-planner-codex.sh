@@ -138,7 +138,7 @@ wait_idle conv1
 a1="$(argv_of 1)"
 if [ "$(printf '%s\n' "$a1" | sed -n '1,4p' | tr '\n' ' ')" = "exec --json -s read-only " ]; then pass "first turn argv starts exec --json -s read-only"; else fail "first turn argv starts exec --json -s read-only" "$a1"; fi
 if has_pair "$a1" -m gpt-test; then pass "first turn passes -m <model>"; else fail "first turn passes -m <model>" "$a1"; fi
-persona_line="$(grep -m1 '^You are the planner' "$SCRIPTS/../skills/planner/references/persona.md")"
+persona_line="$(grep -m1 '^You are the Architect' "$SCRIPTS/../skills/architect/references/persona.md")"
 case "$a1" in *"developer_instructions="*"$persona_line"*) pass "first turn passes -c developer_instructions=<persona>" ;; *) fail "first turn passes -c developer_instructions=<persona>" "$a1" ;; esac
 if printf '%s\n' "$a1" | grep -A1 -x -e '-o' | tail -1 | grep -c 'reply-' >/dev/null; then pass "first turn passes -o <file>"; else fail "first turn passes -o <file>" "$a1"; fi
 case "$(printf '%s\n' "$a1" | tail -2)" in *"first question"*) pass "prompt is the last argument" ;; *) fail "prompt is the last argument" "$a1" ;; esac

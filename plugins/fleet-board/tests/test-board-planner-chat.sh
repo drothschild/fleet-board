@@ -129,7 +129,7 @@ api POST /api/planner/conv1/messages '{"text":"first question"}'
 assert_code 200 "first message accepted"
 wait_idle conv1
 argv="$(sed -n 1p "$ARGV_LOG" | tr '\037' '\n')"
-persona_line="$(sed -n '1,/./p' "$SCRIPTS/../skills/planner/references/persona.md" | grep -m1 '^You are the planner')"
+persona_line="$(sed -n '1,/./p' "$SCRIPTS/../skills/architect/references/persona.md" | grep -m1 '^You are the Architect')"
 case "$argv" in *"$persona_line"*) pass "argv includes the persona text" ;; *) fail "argv includes the persona text" "$argv" ;; esac
 case "$argv" in *'"depends_on"'*) pass "argv includes the board context JSON" ;; *) fail "argv includes the board context JSON" "$argv" ;; esac
 case "$argv" in *"first question"*) pass "argv includes the user turn" ;; *) fail "argv includes the user turn" "$argv" ;; esac

@@ -556,7 +556,7 @@ _LABELS = {
     'brief': 'Stage brief', 'post': 'Posting your report', 'mode': 'Mode', 'pr_head': 'PR head (pr_head)',
     'merge_commit': 'Merge commit (merge_commit)',
     'entry': 'Follow-up entry', 'filed_by': 'Filed by card', 'all_cards': 'Every card on the board',
-    'checkout': 'Checkout', 'instructions': 'Instructions', 'working_rules': "Planner's working rules",
+    'checkout': 'Checkout', 'instructions': 'Instructions', 'working_rules': 'Card-writing rules',
     'refusal': 'Refusal', 'persona': 'Persona', 'project_rules': 'Project rules', 'persona_hash': 'Persona hash',
     'pull_request': 'Pull request', 'reports': 'Role reports', 'epic_intent': 'Epic intent', 'epic_design': 'Epic design',
     'epic_log': 'Epic log', 'siblings': 'Sibling cards', 'design_out': 'Design out', 'epic': 'Epic',
@@ -980,9 +980,12 @@ class CardDriver:
                        digest=self._card_digest(card),
                        guard={'.fleet-board.yml': self._hash(self.root / '.fleet-board.yml')})
             try:
-                working_rules = (self.plugin_dir / 'skills' / 'planner' / 'references' / 'persona.md').read_text()
+                rules_path = self.plugin_dir / 'skills' / 'architect' / 'references' / 'persona.md'
+                working_rules = rules_path.read_text()
             except OSError:
                 working_rules = None
+                self.state.event('warning', card=c.n, message='persona file not found: %s; the premise check '
+                                 'prompt has no Card-writing rules' % rules_path)
             inputs = {'number': c.n, 'title': card.get('title'), 'body': card.get('body'),
                       'acceptance': ''.join('%d. %s\n' % (i, a) for i, a in enumerate(card.get('acceptance') or [], 1))
                       or 'none',

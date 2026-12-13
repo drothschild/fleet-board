@@ -6,7 +6,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 SCRIPTS="${SCRIPT_DIR}/../scripts"
-DEFAULT_PERSONA="${SCRIPT_DIR}/../skills/planner/references/persona.md"
+DEFAULT_PERSONA="${SCRIPT_DIR}/../skills/architect/references/persona.md"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 PASS=0; FAIL=0
