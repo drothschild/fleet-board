@@ -838,7 +838,7 @@ def record_planner_usage(action: str, stream_path: Path, ended_at: str = None, s
         else:
             _text, use, _err, _sub, _sid, _mode = supervisor_roles.parse_stream(stream_path)
         supervisor_usage.append(APP["root"], {
-            "run_id": None, "card": None, "kind": "planner", "column": None, "action": action, "role": None,
+            "run_id": None, "card": None, "kind": "architect", "column": None, "action": action, "role": None,
             "provider": provider, "model": use.model, "input": use.input, "output": use.output,
             "cache_write": use.cache_write, "cache_read": use.cache_read, "started_at": started_at,
             "ended_at": ended_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -913,7 +913,7 @@ def finish_codex_turn(id: str, pdir: Path, proc, out_path: Path, err_path: Path,
             write_private_atomic(pdir / "meta.json", json.dumps(meta))
         _PLANNER_BUSY.discard(id)
     # last: a ledger append that blocks (a stuck lock) must never leave the conversation "still replying"
-    record_planner_usage("planner", out_path, started_at=started_at, provider="codex")
+    record_planner_usage("architect", out_path, started_at=started_at, provider="codex")
 
 
 RESEARCH_MARKER_RE = re.compile(r"^[ \t]*RESEARCH:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
@@ -1001,7 +1001,7 @@ def finish_planner_turn(id: str, pdir: Path, proc, out_path: Path, err_path: Pat
         if rc != 0 and not reply:
             lines = [l for l in read_text(err_path).splitlines() if l.strip()]
             reply = "[error] " + (lines[-1] if lines else "%s exited %s" % (ran_binary(proc, "claude"), rc))
-        ledger.append(("planner", out_path, started_at))
+        ledger.append(("architect", out_path, started_at))
         question = research_question(reply) if rc == 0 and rounds < RESEARCH_MAX_ROUNDS else None
         with _PLANNER_LOCK:
             turns = read_turns(pdir)
@@ -1932,7 +1932,7 @@ def get_supervisor(params, body):
         try:
             return 200, dict(usage_view(), running=False)
         except ApiError as exc:  # an unreadable ledger is unknown, never 0
-            return 200, {"running": False, "run": None, "all_time": None, "planner": None, "error": exc.msg}
+            return 200, {"running": False, "run": None, "all_time": None, "architect": None, "error": exc.msg}
     return 200, dict(status, running=True)
 
 
