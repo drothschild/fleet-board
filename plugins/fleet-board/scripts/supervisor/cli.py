@@ -405,7 +405,7 @@ def _human_usage(result):
     else:
         lines.append("this run: " + (_tokens(result["run"]) if result.get("run") else "no supervisor running"))
         lines.append("all time: " + _tokens(result["all_time"]))
-        lines.append("planner:  " + _tokens(result["planner"]))
+        lines.append("architect: " + _tokens(result["architect"]))
     if result.get("warning"):
         lines.append("warning: " + result["warning"])
     return "\n".join(lines)

@@ -710,10 +710,10 @@ if setup_case; then
   assert_body "ready import has no error" '.error' null
   api GET /api/import/fixed; api GET /api/import/fixed   # repeated polls must not re-record
   if [ "$(grep -c '"action":"import_preview"' "$REPO/.fleet-board/usage.jsonl" 2>/dev/null)" = 1 ] \
-     && grep '"action":"import_preview"' "$REPO/.fleet-board/usage.jsonl" | jq -e '.kind=="planner" and .card==null and .role==null and .provider=="claude" and .input==7 and .output==4 and .cache_write==2 and .cache_read==1' >/dev/null 2>&1; then
-    pass "import preview recorded exactly once as a planner line"
+     && grep '"action":"import_preview"' "$REPO/.fleet-board/usage.jsonl" | jq -e '.kind=="architect" and .card==null and .role==null and .provider=="claude" and .input==7 and .output==4 and .cache_write==2 and .cache_read==1' >/dev/null 2>&1; then
+    pass "import preview recorded exactly once as an architect line"
   else
-    fail "import preview recorded exactly once as a planner line" "ledger: $(cat "$REPO/.fleet-board/usage.jsonl" 2>/dev/null)"
+    fail "import preview recorded exactly once as an architect line" "ledger: $(cat "$REPO/.fleet-board/usage.jsonl" 2>/dev/null)"
   fi
   # a failed ledger append drops the marker so the next poll retries; the line is recorded once, with the
   # session's own times (started_at = meta created_at, ended_at = session.jsonl mtime, not the poll time)

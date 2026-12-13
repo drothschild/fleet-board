@@ -95,7 +95,7 @@ api POST /api/planner/conv1/messages '{"text":"first question"}'
 wait_idle conv1
 if [ "$(wc -l < "$LEDGER" 2>/dev/null | tr -d ' ')" = 1 ]; then pass "a codex Planner turn appends exactly one ledger line"; else fail "a codex Planner turn appends exactly one ledger line" "ledger: $(cat "$LEDGER" 2>/dev/null)"; fi
 line="$(sed -n 1p "$LEDGER" 2>/dev/null)"
-for f in '.kind=="planner"' '.card==null' '.action=="planner"' '.provider=="codex"' '.model=="gpt-test"' \
+for f in '.kind=="architect"' '.card==null' '.action=="architect"' '.provider=="codex"' '.model=="gpt-test"' \
          '.input==10' '.output==3' '.cache_read==4' '.cache_write==null' '.started_at!=null and .started_at<=.ended_at'; do
   if printf '%s' "$line" | jq -e "$f" >/dev/null 2>&1; then pass "codex planner line: $f"; else fail "codex planner line: $f" "$line"; fi
 done
@@ -109,7 +109,7 @@ if printf '%s' "$line2" | jq -e '.provider=="codex" and .input==null and .output
 
 echo "Case: supervisor usage shows codex planner tokens apart from card totals"
 USAGE_JSON="$(FLEET_BOARD_DOMAIN="$REPO" FLEET_BOARD_SUPERVISOR_SOCKET="$TMP/no-such.sock" bash "$SCRIPTS/supervisor.sh" usage --json 2>&1)"
-if printf '%s' "$USAGE_JSON" | jq -e '.planner.input==10 and .planner.output==3 and .all_time.total==0' >/dev/null 2>&1; then pass "planner tokens are separate from card totals"; else fail "planner tokens are separate from card totals" "$USAGE_JSON"; fi
+if printf '%s' "$USAGE_JSON" | jq -e '.architect.input==10 and .architect.output==3 and .all_time.total==0' >/dev/null 2>&1; then pass "planner tokens are separate from card totals"; else fail "planner tokens are separate from card totals" "$USAGE_JSON"; fi
 
 echo
 echo "$PASS passed, $FAIL failed"

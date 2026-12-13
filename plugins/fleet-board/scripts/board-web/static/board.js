@@ -2773,7 +2773,7 @@ const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩
 
 S.supMode = false;
 S.supervisor = null;  // the last status snapshot of a RUNNING supervisor (or the body of a 409); null when none runs
-S.usage = null;       // the last token totals: {run, all_time, planner, error?}
+S.usage = null;       // the last token totals: {run, all_time, architect, error?}
 S.sup = {
   seq: 0,           // newest status poll; an older one is dropped
   ackSeq: 0,        // bumped by a command reply: polls started before it are dropped
@@ -3015,7 +3015,7 @@ async function supervisorTick(first) {
     if (due) {
       await refreshUsage(seq, r.data);
     } else if (!running) { // a not-running reply carries the ledger totals for free
-      S.usage = { run: null, all_time: r.data.all_time, planner: r.data.planner, columns: r.data.columns, error: r.data.error };
+      S.usage = { run: null, all_time: r.data.all_time, architect: r.data.architect, columns: r.data.columns, error: r.data.error };
       renderTokens();
     }
   }
@@ -3084,7 +3084,7 @@ async function refreshUsage(seq, data) {
   }
   if (seq !== S.sup.seq) return;
   if (!usage && data && data.running === false) {
-    usage = { run: null, all_time: data.all_time, planner: data.planner, columns: data.columns, error: data.error };
+    usage = { run: null, all_time: data.all_time, architect: data.architect, columns: data.columns, error: data.error };
   }
   if (usage) S.usage = usage;
   renderTokens();
@@ -3208,7 +3208,7 @@ function renderSupervisor() {
   $("supervisor-retry-btn").disabled = false;
 }
 
-// renderTokens(): "This run", then "All time", then the planner on its own line.
+// renderTokens(): "This run", then "All time", then the Architect on its own line.
 // Counts are tokens only; a total with unknown usage is a lower bound.
 function renderTokens() {
   const u = S.usage;
@@ -3231,7 +3231,7 @@ function renderTokens() {
   const rest = shownUnknownTokens() ? null : tokenRemainder();   // else it is on the Unknown state header
   if (rest) allTime.title = rest.title;
   frag.appendChild(allTime);
-  frag.appendChild(el("span", "sup-item sup-tok sup-tok-planner", "Planner: " + tokensText(u && u.planner)));
+  frag.appendChild(el("span", "sup-item sup-tok sup-tok-planner", "Architect: " + tokensText(u && u.architect)));
   if (u && u.error) frag.appendChild(el("span", "sup-item sup-warn", "usage: " + clean(u.error, 200)));
   const text = frag.textContent + (rest ? "\n" + rest.title : "");
   if (text !== S.sup.tokensText) {
