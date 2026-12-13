@@ -570,10 +570,10 @@ cd "$REPO"
 PATH="$ORIG_PATH"; export PATH
 run_check "$SCRIPT"
 assert_exit "local cycle: status finishes (not looped on)" 0
-assert_stdout_contains "local cycle: #5 reports the cycle" "#5 card 5 · round — · PR — · —/— · waits for acme/toy#6 (in a dependency cycle)"
-assert_stdout_contains "local cycle: #6 reports the cycle" "#6 card 6 · round — · PR — · —/— · waits for acme/toy#5 (in a dependency cycle)"
-assert_stdout_contains "local: blocked_by gives the waiting reason" "#9 card 9 · round — · PR — · —/— · waits for acme/toy#10 (in_progress)"
-assert_stdout_not_contains "local: no blocked_by, no waiting reason" "#11 card 11 · round — · PR — · —/— · waits"
+assert_stdout_contains "local cycle: #5 reports the cycle" "C5 card 5 · round — · PR — · —/— · waits for acme/toy#6 (in a dependency cycle)"
+assert_stdout_contains "local cycle: #6 reports the cycle" "C6 card 6 · round — · PR — · —/— · waits for acme/toy#5 (in a dependency cycle)"
+assert_stdout_contains "local: blocked_by gives the waiting reason" "C9 card 9 · round — · PR — · —/— · waits for acme/toy#10 (in_progress)"
+assert_stdout_not_contains "local: no blocked_by, no waiting reason" "C11 card 11 · round — · PR — · —/— · waits"
 
 # Stacking: a card whose note has stack shows what it is stacked on and any landing attention
 STK='{"parent":11,"base":"fleet/11-parent-card","start":"0123456789abcdef0123456789abcdef01234567","attention":null}'
