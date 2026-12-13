@@ -119,9 +119,9 @@ class Ledger(unittest.TestCase):
         lines = [line(card=12, column='in_progress', input=1, output=1, **zero),
                  line(card=13, column='in_progress', input=2, output=2, **zero),
                  line(card=12, column='review_security', input=4, output=4, **zero),
-                 line(card=None, kind='planner', column='in_progress', action='planner', role='planner',
+                 line(card=None, kind='architect', column='in_progress', action='architect', role='architect',
                       input=100, output=100, **zero),
-                 line(card=None, kind='planner', column=None, action='planner', role='planner',
+                 line(card=None, kind='architect', column=None, action='architect', role='architect',
                       input=50, output=50, **zero)]
         got = usage.by_column(lines)
         self.assertEqual(sorted(got), ['in_progress', 'review_security'], 'no planner line makes a column')
@@ -147,16 +147,33 @@ class Ledger(unittest.TestCase):
         self.assertEqual(got['columns'], usage.by_column(lines))
         self.assertEqual(usage.view(self.root)['columns'], {})
 
+    def test_a_planner_line_is_read_as_an_architect_line_and_summed_with_it(self):
+        zero = dict(cache_write=0, cache_read=0, output=0, card=None, column=None)
+        usage.append(self.root, line(kind='architect', input=5, **zero))
+        with open(self.path(), 'ab') as f:
+            f.write(json.dumps(line(kind='planner', input=7, **zero)).encode() + b'\n')
+        lines, skipped = usage.read(self.root)
+        self.assertEqual(skipped, 0)
+        got = usage.summary(lines)
+        self.assertEqual(got['architect']['total'], 12)
+        self.assertNotIn('planner', got)
+        self.assertEqual(got['all_time']['total'], 0, 'card totals must not change')
+
+    def test_architect_kind_is_valid_and_other_is_rejected(self):
+        usage.append(self.root, line(kind='architect', card=None))
+        with self.assertRaises(ValueError):
+            usage.append(self.root, line(kind='other'))
+
     def test_totals_by_run_card_kind(self):
         lines = [line(run_id='a', card=12, input=1, output=1, cache_write=0, cache_read=0),
                  line(run_id='a', card=13, input=2, output=2, cache_write=0, cache_read=0),
                  line(run_id='b', card=12, input=4, output=4, cache_write=1, cache_read=1),
-                 line(run_id='b', card=None, kind='planner', column=None, action='planner', role='planner',
+                 line(run_id='b', card=None, kind='architect', column=None, action='architect', role='architect',
                       input=8, output=8, cache_write=0, cache_read=0)]
         self.assertEqual(usage.totals(lines)['total'], 2 + 4 + 10 + 16)
         self.assertEqual(usage.totals(lines, run_id='a')['total'], 6)
         self.assertEqual(usage.totals(lines, card=12)['total'], 2 + 10)
-        self.assertEqual(usage.totals(lines, kind='planner')['total'], 16)
+        self.assertEqual(usage.totals(lines, kind='architect')['total'], 16)
         self.assertEqual(usage.totals(lines, run_id='b', card=12)['cache_write'], 1)
         self.assertEqual(usage.totals(lines, run_id='zzz'),
                          {'input': 0, 'output': 0, 'cache_write': 0, 'cache_read': 0, 'total': 0,
@@ -184,8 +201,8 @@ class CliUsage(unittest.TestCase):
         self.root = BASE / self.id().rsplit('.', 1)[-1]
         (self.root / '.fleet-board').mkdir(parents=True)
         usage.append(self.root, line(run_id='old', card=12, input=100, output=0, cache_write=0, cache_read=0))
-        usage.append(self.root, line(run_id='old', card=None, kind='planner', column=None, action='planner',
-                                     role='planner', input=7, output=0, cache_write=0, cache_read=0))
+        usage.append(self.root, line(run_id='old', card=None, kind='architect', column=None, action='architect',
+                                     role='architect', input=7, output=0, cache_write=0, cache_read=0))
         self.env = {'FLEET_BOARD_DOMAIN': str(self.root), 'FLEET_BOARD_SOCKET_DIR': os.environ['FLEET_BOARD_SOCKET_DIR']}
 
     def run_cli(self, *argv, transport=None):
@@ -199,9 +216,12 @@ class CliUsage(unittest.TestCase):
         data = json.loads(out)
         self.assertIsNone(data['run'], 'no supervisor, no run total')
         self.assertEqual(data['all_time']['total'], 100)
-        self.assertEqual(data['planner']['total'], 7)
+        self.assertEqual(data['architect']['total'], 7)
+        self.assertNotIn('planner', data)
         rc, out, _ = self.run_cli('usage')
         self.assertIn('100', out)
+        self.assertTrue(any(l.startswith('architect:') for l in out.splitlines()), out)
+        self.assertFalse(any(l.startswith('planner:') for l in out.splitlines()), out)
         self.assertNotIn('$', out)
 
     def test_usage_card_drilldown(self):
@@ -248,7 +268,7 @@ class CliUsage(unittest.TestCase):
     def test_usage_asks_a_running_supervisor_when_it_answers(self):
         reply = {'run': {'input': 1, 'output': 1, 'cache_write': 0, 'cache_read': 0, 'total': 2, 'unknown': 0,
                          'partial': False},
-                 'all_time': usage.totals([]), 'planner': usage.totals([]), 'skipped': 0}
+                 'all_time': usage.totals([]), 'architect': usage.totals([]), 'skipped': 0}
         seen = []
 
         def transport(request):

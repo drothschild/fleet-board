@@ -15,9 +15,9 @@ const snapshot = {schema_version:2,revision:7,run_id:"run-1",mode:"running",paus
   queue:{ready:2,running:1,waiting:3,attention:1},
   last_error:hostile,cards:[baseCard]};
 const tok = (total, extra) => ({input:total,output:0,cache_read:0,cache_write:0,total,unknown:0,partial:false,...(extra||{})});
-const usage = {run:tok(15),all_time:tok(1234),planner:tok(7)};
+const usage = {run:tok(15),all_time:tok(1234),architect:tok(7)};
 // What GET /api/supervisor answers while no supervisor runs: 200, running false, the ledger totals.
-const notRunning = (extra) => ({running:false,run:null,all_time:tok(1234),planner:tok(7),...(extra||{})});
+const notRunning = (extra) => ({running:false,run:null,all_time:tok(1234),architect:tok(7),...(extra||{})});
 const json = value => JSON.parse(JSON.stringify(value));
 function response(status, data) { return {ok:status>=200&&status<300,status,json:async()=>data}; }
 function fakeFetch(options={}) {
@@ -74,7 +74,7 @@ async function main() {
     for(let i=0;i<3;i++) { await h.fireTimers(); assert.equal(h.$("supervisor").hidden,true,"adopted a bad detection reply"); }
     assert.ok(countCalls(f,"/api/supervisor")>=first+3,"detection did not retry after a throw, a 500 and a bad reply");
     assert.equal(f.calls.filter(c=>c.method==="POST").length,0,"a failed detection sent a command");
-    f.enqueue("/api/supervisor",response(200,{running:false,run:null,all_time:tok(1),planner:tok(1)})); await h.fireTimers();
+    f.enqueue("/api/supervisor",response(200,{running:false,run:null,all_time:tok(1),architect:tok(1)})); await h.fireTimers();
     assert.equal(h.$("supervisor").hidden,false,"a later good reply did not enter supervisor mode");
     assert.match(h.$("supervisor-status").textContent,/not running/i);
   });
@@ -179,19 +179,19 @@ async function main() {
     await h.setHidden(true); const polls=countCalls(f,"/api/supervisor"); await h.fireTimers(); assert.ok(countCalls(f,"/api/supervisor")>=polls,"hidden polling stopped entirely");
     await h.setHidden(false); assert.ok(h.timers.length>0,"visible document did not resume polling");
   });
-  await check("token strip shows run and all-time and planner",async()=>{
+  await check("token strip shows run and all-time and architect",async()=>{
     const f=fakeFetch(), h=make(f); await h.flush(); await h.waitForRequests(); const t=h.$("supervisor-tokens").textContent;
-    assert.match(t,/This run: 15 tokens/); assert.match(t,/All time: 1,234 tokens/); assert.match(t,/Planner: 7 tokens/);
-    assert.ok(t.indexOf("This run")<t.indexOf("All time")&&t.indexOf("All time")<t.indexOf("Planner"),"strip order is run, all time, planner");
+    assert.match(t,/This run: 15 tokens/); assert.match(t,/All time: 1,234 tokens/); assert.match(t,/Architect: 7 tokens/);
+    assert.ok(t.indexOf("This run")<t.indexOf("All time")&&t.indexOf("All time")<t.indexOf("Architect"),"strip order is run, all time, architect");
     // a partial total is a lower bound, and an input of 0 beside unknown usage is never an exact count
-    const u={run:tok(0,{unknown:2,partial:true}),all_time:tok(1234,{partial:true,unknown:3}),planner:tok(7)};
+    const u={run:tok(0,{unknown:2,partial:true}),all_time:tok(1234,{partial:true,unknown:3}),architect:tok(7)};
     const g=fakeFetch({usage:u}), k=make(g); await k.flush(); await k.waitForRequests(); const p=k.$("supervisor-tokens").textContent;
     assert.match(p,/This run: ≥ 0 \(some usage unknown\)/); assert.match(p,/All time: ≥ 1,234 \(some usage unknown\)/);
-    assert.doesNotMatch(p,/This run: 0 tokens/,"a partial 0 shown as exact"); assert.match(p,/Planner: 7 tokens/);
+    assert.doesNotMatch(p,/This run: 0 tokens/,"a partial 0 shown as exact"); assert.match(p,/Architect: 7 tokens/);
     // no supervisor: no run total, but the ledger still shows; an unreadable ledger is unknown, never 0
-    const n=fakeFetch({notRunning:true,usage:{run:null,all_time:tok(1234),planner:tok(7)}}), m=make(n); await m.flush(); await m.waitForRequests();
+    const n=fakeFetch({notRunning:true,usage:{run:null,all_time:tok(1234),architect:tok(7)}}), m=make(n); await m.flush(); await m.waitForRequests();
     assert.match(m.$("supervisor-tokens").textContent,/This run: none/i); assert.match(m.$("supervisor-tokens").textContent,/All time: 1,234 tokens/);
-    const b=fakeFetch({notRunning:{all_time:null,planner:null,error:"usage ledger unreadable"},usage:{run:null,all_time:null,planner:null,error:"usage ledger unreadable"}}), c=make(b); await c.flush(); await c.waitForRequests();
+    const b=fakeFetch({notRunning:{all_time:null,architect:null,error:"usage ledger unreadable"},usage:{run:null,all_time:null,architect:null,error:"usage ledger unreadable"}}), c=make(b); await c.flush(); await c.waitForRequests();
     assert.match(c.$("supervisor-tokens").textContent,/All time: unknown/); assert.doesNotMatch(c.$("supervisor-tokens").textContent,/All time: 0/);
   });
   await check("token strip shows the budget counted toward limits.max_tokens on one line",async()=>{
@@ -214,7 +214,7 @@ async function main() {
   });
   await check("no dollar sign rendered",async()=>{
     const run={state:"stopped",stop_reason:"nothing-dispatchable",cost:1.5,cost_estimate_usd:2.5,hours:2};
-    const f=fakeFetch({run,usage:{run:tok(15),all_time:tok(1234),planner:tok(7)}}), h=make(f); await h.flush(); await h.waitForRequests();
+    const f=fakeFetch({run,usage:{run:tok(15),all_time:tok(1234),architect:tok(7)}}), h=make(f); await h.flush(); await h.waitForRequests();
     const ids=["board","supervisor-status","supervisor-tokens","top","stuck-banner","stuck-note"];
     for(const id of ids) assert.doesNotMatch(h.$(id).textContent,/\$|\bUSD\b|\bcost\b/i,id+" shows a dollar or cost figure: "+h.$(id).textContent);
     const g=fakeFetch({supervisor:false,run}), k=make(g); await k.flush(); await k.waitForRequests();
@@ -448,7 +448,7 @@ async function main() {
     assert.equal(tokensOf(h,"backlog").textContent,"","a column with no lines shows nothing, not 0");
     assert.doesNotMatch(h.$("board").textContent,/\$|\bUSD\b|\bcost\b/i);
     // an unreadable ledger shows no total at all, never 0
-    const g=fakeFetch({usage:{run:null,all_time:null,planner:null,columns:cols,error:"usage ledger unreadable"}}), k=make(g); await k.flush(); await k.waitForRequests();
+    const g=fakeFetch({usage:{run:null,all_time:null,architect:null,columns:cols,error:"usage ledger unreadable"}}), k=make(g); await k.flush(); await k.waitForRequests();
     for(const n of tokSpans(k)) assert.equal(n.textContent,"","an unreadable ledger showed "+n.textContent);
   });
   await check("a column total is text only, even for hostile names and values",async()=>{
@@ -472,7 +472,7 @@ async function main() {
   });
   await check("a not-running status reply that is not due for a usage read supplies the columns",async()=>{
     const fromUsage={in_progress:tok(100)}, fromStatus={in_progress:tok(7000)};
-    const f=fakeFetch({notRunning:{columns:fromStatus},usage:{run:null,all_time:tok(7000),planner:tok(7),columns:fromUsage}}), h=make(f); await h.flush(); await h.waitForRequests();
+    const f=fakeFetch({notRunning:{columns:fromStatus},usage:{run:null,all_time:tok(7000),architect:tok(7),columns:fromUsage}}), h=make(f); await h.flush(); await h.waitForRequests();
     assert.equal(tokensOf(h,"in_progress").textContent,"100 tokens"); assert.equal(countCalls(f,"/api/usage"),1);
     await h.fireTimers(); await h.waitForRequests();
     assert.equal(countCalls(f,"/api/usage"),1,"the poll was due for a usage read");
