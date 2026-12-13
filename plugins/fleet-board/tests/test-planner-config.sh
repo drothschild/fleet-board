@@ -64,28 +64,44 @@ expect_invalid() { # NAME YAML MESSAGE
   esac
 }
 
-echo "Test: planner provider and model config keys"
+echo "Test: architect provider and model config keys"
 
 make_repo ''
-run_config planner.provider
-if [ "$LAST_OUT" = "claude" ]; then pass "no planner block: planner.provider defaults to claude"; else fail "no planner block: planner.provider defaults to claude" "got '$LAST_OUT'"; fi
 run_config
-model_type="$(printf '%s' "$LAST_OUT" | jq -r '.planner.model | type' 2>&1)"
-if [ "$model_type" = "null" ]; then pass "no planner block: planner.model defaults to null"; else fail "no planner block: planner.model defaults to null" "got type '$model_type'"; fi
+if [ "$(printf '%s' "$LAST_OUT" | jq -cS '.architect')" = '{"model":null,"persona":null,"persona_append":null,"provider":"claude"}' ]; then pass "defaults: architect.provider claude, model, persona and persona_append null"; else fail "defaults: architect.provider claude, model, persona and persona_append null" "got '$LAST_OUT'"; fi
+if [ "$(printf '%s' "$LAST_OUT" | jq 'has("planner")')" = "false" ]; then pass "defaults: no planner key is printed"; else fail "defaults: no planner key is printed" "planner present"; fi
+if [ -z "$LAST_ERR" ]; then pass "defaults: no warning"; else fail "defaults: no warning" "$LAST_ERR"; fi
 
-make_repo 'planner: { provider: codex, model: gpt-x }'
+make_repo 'planner: { model: opus }'
+run_config
+if [ "$(printf '%s' "$LAST_OUT" | jq -r '.architect.model')" = "opus" ]; then pass "planner.model alone yields architect.model opus"; else fail "planner.model alone yields architect.model opus" "got '$LAST_OUT'"; fi
+if [ "$LAST_ERR" = "fleet-board: warning: planner.model is now architect.model" ]; then pass "planner.model alone prints exactly one warning line"; else fail "planner.model alone prints exactly one warning line" "got '$LAST_ERR'"; fi
+if [ "$(printf '%s' "$LAST_OUT" | jq 'has("planner")')" = "false" ]; then pass "planner.model alone: no planner key is printed"; else fail "planner.model alone: no planner key is printed" "planner present"; fi
+
+make_repo 'planner: { model: opus }
+architect: { model: sonnet }'
+run_config
+if [ "$(printf '%s' "$LAST_OUT" | jq -r '.architect.model')" = "sonnet" ]; then pass "both set: architect.model wins"; else fail "both set: architect.model wins" "got '$LAST_OUT'"; fi
+
+make_repo 'planner: { provider: codex, model: gpt-x }
+architect: { model: sonnet }'
+run_config
+if [ "$(printf '%s' "$LAST_OUT" | jq -c '[.architect.provider,.architect.model]')" = '["codex","sonnet"]' ]; then pass "keys fall back one by one"; else fail "keys fall back one by one" "got '$LAST_OUT'"; fi
+if [ "$LAST_ERR" = "fleet-board: warning: planner.provider is now architect.provider" ]; then pass "only the fallen-back key warns"; else fail "only the fallen-back key warns" "got '$LAST_ERR'"; fi
+
+make_repo 'architect: { provider: codex, model: gpt-x }'
 run_config
 if [ "$LAST_EXIT" = "0" ]; then pass "provider codex with string model is valid"; else fail "provider codex with string model is valid" "exit $LAST_EXIT: $LAST_ERR"; fi
+
+expect_invalid "architect.provider gemini" 'architect: { provider: gemini }' "architect.provider must be claude or codex"
+expect_invalid "architect.provider number" 'architect: { provider: 5 }' "architect.provider"
+expect_invalid "architect.model number" 'architect: { model: 5 }' "architect.model"
+expect_invalid "architect.model list" 'architect: { model: [a] }' "architect.model"
 
 expect_invalid "planner.provider gemini" 'planner: { provider: gemini }' "planner.provider"
 expect_invalid "planner.provider number" 'planner: { provider: 5 }' "planner.provider"
 expect_invalid "planner.model number" 'planner: { model: 5 }' "planner.model"
 expect_invalid "planner.model list" 'planner: { model: [a] }' "planner.model"
-
-make_repo ''
-run_config
-model_present="$(printf '%s' "$LAST_OUT" | jq -r '.planner | has("model")' 2>&1)"
-if [ "$model_present" = "true" ]; then pass "no planner block: planner.model key is present"; else fail "no planner block: planner.model key is present" "has(model) printed '$model_present'"; fi
 
 echo ""
 printf 'passed: %d   failed: %d\n' "$PASS" "$FAIL"

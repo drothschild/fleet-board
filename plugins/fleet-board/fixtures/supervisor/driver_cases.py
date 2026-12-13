@@ -2324,6 +2324,32 @@ def test_the_checker_prompt_carries_the_card_and_the_board(base):
     finish_all(b, started)
 
 
+def test_the_checker_prompt_labels_the_persona_card_writing_rules(base):
+    b = premise_board(base)
+    b.plans(check_plan('checker-go'))
+    started = begin_check(b)
+    prompt = b.prompt()
+    persona = (PLUGIN / 'skills' / 'architect' / 'references' / 'persona.md').read_text()
+    assert '## Card-writing rules\n' + persona in prompt, prompt
+    assert "Planner's working rules" not in prompt, prompt
+    finish_all(b, started)
+
+
+def test_a_missing_persona_leaves_the_card_writing_rules_out_and_records_the_path(base):
+    b = premise_board(base)
+    b.plans(check_plan('checker-go'))
+    plugin = Path(str(base)) / 'noplugin'
+    plugin.mkdir()
+    b.driver.plugin_dir = plugin
+    started = begin_check(b)
+    prompt = b.prompt()
+    assert 'Card-writing rules' not in prompt, prompt
+    missing = str(plugin / 'skills' / 'architect' / 'references' / 'persona.md')
+    events = [e['payload']['message'] for e in b.state.events if missing in json.dumps(e)]
+    assert len(events) == 1, [e for e in b.state.events]
+    finish_all(b, started)
+
+
 def test_go_stamps_the_commit_the_session_saw(base):
     b = premise_board(base)
     b.put_note({'action_failures': 2, 'last_action_error': 'older'})
