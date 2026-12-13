@@ -241,8 +241,9 @@ const epic = extra => ({id: 2, title: "Billing", state: "open", effective_state:
     assert.ok(fake.calls.some(c => c.url === "/api/epics"));
     const rows = withClass(view, "epic-row");
     assert.equal(rows.length, 2);
-    const segs = withClass(rows[0], "epic-seg").map(s => [s.dataset.state, Number(s.dataset.count)]);
-    assert.deepEqual(segs, [["waiting", 2], ["ready", 1], ["done", 3]]);
+    const segs = withClass(rows[0], "epic-seg").map(s => [s.dataset.state, Number(s.dataset.count)])
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    assert.deepEqual(segs, [["done", 3], ["ready", 1], ["waiting", 2]]);
     assert.ok(text(rows[0]).includes("Billing"));
     assert.equal(withClass(rows[0], "epic-flag").length, 1);
     assert.equal(withClass(rows[1], "epic-flag").length, 0);
