@@ -153,7 +153,7 @@ const colOf = (h, n) => {
     await h.$("dr-save").fire("click");
     await h.flush();
     const t = h.$("toast").textContent;
-    assert.ok(t.startsWith("Created #7 in Backlog"), "toast was: " + t);
+    assert.ok(t.startsWith("Created C7 in Backlog"), "toast was: " + t);
     assert.match(t, /move to Ready/);
     assert.doesNotMatch(t, /Card not created/);
   });

@@ -93,6 +93,9 @@ function formatModels(models) {
   };
 }
 
+// cardRef(n): how the page writes a card, C12; a pull request stays #12.
+function cardRef(n) { return "C" + n; }
+
 // prNumber(url): the pull number in a github.com pull URL, or null.
 const PR_URL_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/([1-9][0-9]*)$/;
 function prNumber(url) {
@@ -695,7 +698,7 @@ function renderCard(c, repo) {
     id.appendChild(el("span", "active-dot"));
     id.firstChild.setAttribute("aria-hidden", "true");
   }
-  id.appendChild(document.createTextNode("#" + n));
+  id.appendChild(document.createTextNode(cardRef(n)));
   if (c.active) id.appendChild(el("span", "sr-only", "an agent is working on it now"));
   if (stuck) id.appendChild(el("span", "card-stuck-badge", "STUCK"));
   const attn = cardAttention(c);
@@ -714,14 +717,14 @@ function renderCard(c, repo) {
   const open = (c.blocked && Array.isArray(c.open_blockers) ? c.open_blockers : []).filter(function (b) { return b !== stackedOn; });
   if (stackedOn !== null) {
     li.classList.add("stacked");
-    li.appendChild(el("div", "card-meta stacked-on", "stacked on #" + stackedOn));
+    li.appendChild(el("div", "card-meta stacked-on", "stacked on " + cardRef(stackedOn)));
     if (typeof c.stack_attention === "string" && c.stack_attention) {
       li.appendChild(el("div", "card-meta stack-attention", "landing needs attention: " + clean(c.stack_attention, 200)));
     }
   }
   if (open.length) {
     li.classList.add("blocked");
-    li.appendChild(el("div", "card-meta blocked-by", "blocked by " + open.map(function (b) { return "#" + b; }).join(", ")));
+    li.appendChild(el("div", "card-meta blocked-by", "blocked by " + open.map(function (b) { return cardRef(b); }).join(", ")));
   }
   const parts = [];
   const home = S.board && S.board.repo;
@@ -800,7 +803,7 @@ function renderCard(c, repo) {
     if (locked) { e.preventDefault(); return; }
     S.dragging = n;
     e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", "#" + n);
+    e.dataTransfer.setData("text/plain", cardRef(n));
     li.classList.add("dragging");
   });
   li.addEventListener("dragend", function () {
@@ -868,7 +871,7 @@ async function moveCard(n, state) {
       renderBoard(S.board, true);
     }
     const where = from ? " stayed in " + stateName(from) : " did not move";
-    showToast("#" + n + where + ": " + errorText(r), "error");
+    showToast(cardRef(n) + where + ": " + errorText(r), "error");
   }
   await fetchBoard(true);
   return r.ok;
@@ -963,7 +966,7 @@ const DRAWER_FIELDS = ["dr-title", "dr-state", "dr-body", "dr-label-input", "dr-
 // and disables them until renderDrawer fills them, so nothing typed or shown
 // for one card carries over to the next (or to a new card).
 function clearDrawer(n) {
-  $("dr-num").textContent = n === null ? "New card" : "#" + n;
+  $("dr-num").textContent = n === null ? "New card" : cardRef(n);
   $("dr-title").value = "";
   $("dr-body").value = "";
   $("dr-label-input").value = "";
@@ -1005,7 +1008,7 @@ async function fetchCard(n) {
     r = { ok: false, status: 0, data: { error: "the board server did not answer" } };
   }
   if (!r.ok) {
-    showToast("Could not open #" + n + ": " + errorText(r), "error");
+    showToast("Could not open " + cardRef(n) + ": " + errorText(r), "error");
     return null;
   }
   return r.data;
@@ -1025,7 +1028,7 @@ function showDrawer() {
 function requestCloseDrawer() {
   const d = S.drawer;
   if (d && !d.busy && d.n !== null && isDirty() &&
-      !confirm("Discard your unsaved changes to #" + d.n + "?")) return;
+      !confirm("Discard your unsaved changes to " + cardRef(d.n) + "?")) return;
   closeDrawer();
 }
 
@@ -1079,8 +1082,8 @@ function renderDrawer(card) {
 
   const drawer = $("drawer");
   drawer.classList.toggle("new", isNew);
-  drawer.setAttribute("aria-label", isNew ? "New card" : "Card #" + card.number);
-  $("dr-num").textContent = isNew ? "New card" : "#" + card.number;
+  drawer.setAttribute("aria-label", isNew ? "New card" : "Card " + cardRef(card.number));
+  $("dr-num").textContent = isNew ? "New card" : cardRef(card.number);
   $("dr-title").value = d.base.title;
   $("dr-body").value = d.base.body;
   fillStateSelect(d.base.state);
@@ -1124,7 +1127,7 @@ function renderStack(card) {
   field.hidden = on === null;
   const link = $("dr-stack-link");
   const attn = $("dr-stack-attn");
-  link.textContent = on === null ? "" : "#" + on;
+  link.textContent = on === null ? "" : cardRef(on);
   link.dataset.n = on === null ? "" : String(on);
   const text = on !== null && typeof card.stack_attention === "string" && card.stack_attention
     ? "landing needs attention: " + card.stack_attention : "";
@@ -1133,7 +1136,7 @@ function renderStack(card) {
   // one plain-text summary for assistive tech and text readers of the whole field
   let sum = field.querySelector(".dr-stack-summary");
   if (!sum) { sum = el("span", "sr-only dr-stack-summary"); field.appendChild(sum); }
-  sum.textContent = on === null ? "" : "stacked on #" + on + (text ? " " + text : "");
+  sum.textContent = on === null ? "" : "stacked on " + cardRef(on) + (text ? " " + text : "");
 }
 
 // fillRepoPicker(): the new-card Repo select, shown only when the board lists other repos.
@@ -1414,9 +1417,9 @@ function renderBlocks(card) {
     const c = boardCard(n);
     const done = !!c && c.state === "done";
     const li = el("li", "label blk-chip" + (done ? " done" : " open"));
-    li.appendChild(el("span", "blk-num", "#" + n));
+    li.appendChild(el("span", "blk-num", cardRef(n)));
     li.appendChild(el("span", "blk-title", c ? c.title || "(untitled)" : "not on this board"));
-    li.title = c ? "#" + n + " " + (c.title || "") + " · " + stateName(c.state) : "#" + n + " is not on this board";
+    li.title = c ? cardRef(n) + " " + (c.title || "") + " · " + stateName(c.state) : cardRef(n) + " is not on this board";
     frag.appendChild(li);
   });
   $("dr-blocks").replaceChildren(frag);
@@ -1432,12 +1435,12 @@ function renderBlockers() {
     const c = boardCard(n);
     const done = !!c && c.state === "done";
     const li = el("li", "label blk-chip" + (done ? " done" : " open"));
-    li.appendChild(el("span", "blk-num", "#" + n));
+    li.appendChild(el("span", "blk-num", cardRef(n)));
     li.appendChild(el("span", "blk-title", c ? c.title || "(untitled)" : "not on this board"));
-    li.title = c ? "#" + n + " " + (c.title || "") + " · " + stateName(c.state) : "#" + n + " is not on this board";
+    li.title = "depends on " + cardRef(n) + (c ? " · " + (c.title || "") + " · " + stateName(c.state) : " · not on this board");
     const x = el("button", "label-x", "×");
     x.type = "button";
-    x.setAttribute("aria-label", "Remove blocker #" + n);
+    x.setAttribute("aria-label", "Remove blocker " + cardRef(n));
     x.addEventListener("click", function () {
       d.blk.splice(i, 1);
       renderBlockers();
@@ -1455,7 +1458,7 @@ function renderBlockers() {
 }
 
 // addBlocker() -> false when the typed text is refused inline: it must be a
-// card number, `#12` or `12`, and not this card. Whether the card exists is
+// card number, `C12`, `#12` or `12`, and not this card. Whether the card exists is
 // the server's call, on Save.
 function addBlocker() {
   const d = S.drawer;
@@ -1465,9 +1468,9 @@ function addBlocker() {
     setFieldError("dr-blk-input", "dr-blk-err", "");
     return true;
   }
-  const m = /^#?\s*([1-9][0-9]*)$/.exec(raw);
+  const m = /^[#cC]?\s*([1-9][0-9]*)$/.exec(raw);
   if (!m) {
-    setFieldError("dr-blk-input", "dr-blk-err", "Type a card number, like #12. “" + raw + "” is not one.");
+    setFieldError("dr-blk-input", "dr-blk-err", "Type a card number, like C12. “" + raw + "” is not one.");
     return false;
   }
   const n = Number(m[1]);
@@ -1781,13 +1784,13 @@ async function saveDrawer() {
     setDrawerBusy(false);
     fetchBoard(true);
     if (r.ok && Number.isInteger(r.data.number)) {
-      showToast("Created #" + r.data.number + ".");
+      showToast("Created " + cardRef(r.data.number) + ".");
       openDrawer(r.data.number);
       return;
     }
     const made = /^created card #(\d+) in (\S+?), but the move to (\S+) failed: ([\s\S]*)$/.exec(errorText(r));
     if (made) {
-      showToast("Created #" + made[1] + " in " + stateName(made[2]) + ". The move to " +
+      showToast("Created " + cardRef(made[1]) + " in " + stateName(made[2]) + ". The move to " +
         stateName(made[3]) + " was refused: " + made[4], "error");
       openDrawer(Number(made[1]));
       return;
@@ -1809,7 +1812,7 @@ async function saveDrawer() {
     if (!r.ok) {
       if (S.drawer === d) setDrawerBusy(false);
       fetchBoard(true);
-      showToast("#" + n + " not saved: " + errorText(r), "error");
+      showToast(cardRef(n) + " not saved: " + errorText(r), "error");
       return;
     }
   }
@@ -1818,7 +1821,7 @@ async function saveDrawer() {
   if (e.state !== d.base.state && !drawerStateLocked()) {
     const r = await writeApi("POST", "/api/cards/" + n + "/move", { state: e.state });
     if (!r.ok) {
-      showToast("#" + n + " stayed in " + stateName(d.base.state) + ": " + errorText(r), "error");
+      showToast(cardRef(n) + " stayed in " + stateName(d.base.state) + ": " + errorText(r), "error");
     }
   }
   if (S.drawer !== d) {
@@ -1885,7 +1888,7 @@ function setAcceptError(msg) {
 async function acceptCard() {
   const d = S.drawer;
   if (!d || d.n === null || d.accepting) return;
-  if (!confirm("Accept #" + d.n + " and move it out of Blocked?")) return;
+  if (!confirm("Accept " + cardRef(d.n) + " and move it out of Blocked?")) return;
   d.accepting = true;
   setAcceptError("");
   syncAccept();
@@ -2313,7 +2316,7 @@ function cardDeps(card, cards) {
   const titleOf = function (c) { return c.title || c.key; };
   for (const d of Array.isArray(card.depends_on) ? card.depends_on : []) {
     if (typeof d !== "string" || d === card.key) continue;
-    add(byKey[d] ? titleOf(byKey[d]) : d);
+    add(byKey[d] ? titleOf(byKey[d]) : d.replace(/#([0-9]+)$/, "C$1"));
   }
   const consumes = Array.isArray(card.consumes) ? card.consumes : [];
   for (const other of cards) {
@@ -2447,7 +2450,7 @@ async function createImport(id) {
   const r = await writeApi("POST", "/api/import/" + encodeURIComponent(id) + "/create", { embed_docs: $("imp-embed").checked, status: $("imp-status-select").value });
   if (S.imp !== imp) return;
   const created = Array.isArray(r.data.created) ? r.data.created.filter(Number.isInteger) : [];
-  const nums = created.map(function (n) { return "#" + n; }).join(", ");
+  const nums = created.map(cardRef).join(", ");
   if (r.ok && created.length) {
     closePlanner();
     closeImport();

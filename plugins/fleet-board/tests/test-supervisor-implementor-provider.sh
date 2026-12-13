@@ -248,7 +248,7 @@ def status_line(b):
     got = dc.subprocess.run(['bash', str(dc.PLUGIN / 'scripts' / 'status.sh')], cwd=str(b.root), capture_output=True,
                             text=True, env=dict(os.environ, **b.env))   # not one of the supervisor's own scripts
     assert got.returncode == 0, got
-    return [line for line in got.stdout.splitlines() if line.startswith('  #12 ')][0]
+    return [line for line in got.stdout.splitlines() if line.startswith('  C12 ')][0]
 
 
 def case_status_lists_a_provider_implementors_provider(sub):
