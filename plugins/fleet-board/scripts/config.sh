@@ -128,9 +128,11 @@ if [ -n "$REMOVED" ]; then
 fi
 
 # planner.* became architect.*: read a planner key when its architect key is absent, one warning each.
+FALLEN=""
 for k in persona persona_append provider model; do
   if [ "$(jq -r --arg k "$k" '(.planner | type) == "object" and (.planner | has($k)) and ((.architect | type) != "object" or (.architect | has($k) | not))' <<<"$PARSED")" = true ]; then
     echo "fleet-board: warning: planner.$k is now architect.$k" >&2
+    FALLEN="$FALLEN $k"
     PARSED="$(jq -c --arg k "$k" '.architect = (if (.architect | type) == "object" then .architect else {} end) | .architect[$k] = .planner[$k]' <<<"$PARSED")"
   fi
 done
@@ -437,8 +439,8 @@ VALIDATION_SCRIPT='
         (if (.models.escalation | type) != "null" and ((.models.escalation | type) != "string" or .models.escalation == "") then "models.escalation must be null or a non-empty string" else empty end)
       else empty end),
       (if (.architect | type) == "object" then
-        (if (.architect.provider | type) != "string" or (.architect.provider as $p | ($p == "claude" or $p == "codex") | not) then "architect.provider must be claude or codex" else empty end),
-        (if (.architect.model | type) != "null" and (.architect.model | type) != "string" then "architect.model must be a string or null" else empty end),
+        (if (.architect.provider | type) != "string" or (.architect.provider as $p | ($p == "claude" or $p == "codex") | not) then "architect.provider must be claude or codex" + (if ($fallen | index(" provider")) then " (set as planner.provider)" else "" end) else empty end),
+        (if (.architect.model | type) != "null" and (.architect.model | type) != "string" then "architect.model must be a string or null" + (if ($fallen | index(" model")) then " (set as planner.model)" else "" end) else empty end),
         (if .architect.persona_append != null and (.architect.persona_append | type) != "string" then "architect.persona_append must be null or a string" else empty end)
       else empty end),
       (if (.followups | type) != "object" then "followups must be an object"
@@ -525,7 +527,7 @@ VALIDATION_SCRIPT='
   (errors | .[]), (warnings | .[])
 '
 
-VALIDATION_ERRORS="$(echo "$MERGED" | jq -r --slurpfile presets "$HERE/providers/presets.json" "$(cat "$HERE/path-glob.jq")$VALIDATION_SCRIPT" 2>&1)" || {
+VALIDATION_ERRORS="$(echo "$MERGED" | jq -r --arg fallen "$FALLEN" --slurpfile presets "$HERE/providers/presets.json" "$(cat "$HERE/path-glob.jq")$VALIDATION_SCRIPT" 2>&1)" || {
   echo "config.sh: invalid config: validation script failed" >&2
   exit 5
 }

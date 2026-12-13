@@ -98,6 +98,11 @@ expect_invalid "architect.provider number" 'architect: { provider: 5 }' "archite
 expect_invalid "architect.model number" 'architect: { model: 5 }' "architect.model"
 expect_invalid "architect.model list" 'architect: { model: [a] }' "architect.model"
 
+expect_invalid "planner.provider gemini" 'planner: { provider: gemini }' "planner.provider"
+expect_invalid "planner.provider number" 'planner: { provider: 5 }' "planner.provider"
+expect_invalid "planner.model number" 'planner: { model: 5 }' "planner.model"
+expect_invalid "planner.model list" 'planner: { model: [a] }' "planner.model"
+
 echo ""
 printf 'passed: %d   failed: %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
