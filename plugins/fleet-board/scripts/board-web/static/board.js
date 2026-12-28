@@ -2776,8 +2776,8 @@ async function loadPlannerList(pl) {
 // reopenPlanner(pl, id): shows a stored conversation's turns; the next message continues it.
 async function reopenPlanner(pl, id) {
   if (S.pl !== pl || pl.busy) return;
-  const r = await api("GET", "/api/architect/" + encodeURIComponent(id));
-  if (S.pl !== pl) return;
+  const r = await writeApi("GET", "/api/architect/" + encodeURIComponent(id));
+  if (S.pl !== pl || pl.busy) return; // closed, or a message was sent meanwhile
   if (!r.ok || !Array.isArray(r.data.turns)) {
     showToast("The conversation did not open: " + errorText(r), "error");
     return;
@@ -2788,6 +2788,7 @@ async function reopenPlanner(pl, id) {
   setPlannerBusy(r.data.running === true);
   if (r.data.running === true) pl.timer = setTimeout(function () { pollPlanner(pl); }, PLANNER_POLL_MS);
   $("pl-input").focus();
+  loadPlannerList(pl);
 }
 
 async function sendPlanner() {

@@ -980,6 +980,8 @@ def conversation_title(text: str) -> str:
 
 
 def list_planners() -> list:
+    """Stored conversations, newest first. Opening the chat makes a folder before anything is said, so
+    one with no user turn and no epic is left out."""
     cfg, dir = ctx()
     root = state_dir(APP["root"], cfg) / "architect"
     out = []
@@ -992,7 +994,13 @@ def list_planners() -> list:
                 name = d.name if d.parent == root else next(c for c, p in epic_conversations(dir).items() if p == d)
                 meta = read_json_file(d / "meta.json")
                 meta = meta if isinstance(meta, dict) else {}
-                out.append({"id": name, "title": meta.get("title") or "",
+                title = meta.get("title")
+                if not title:  # stored before titles were kept, or nothing said yet
+                    title = next((conversation_title(str(t.get("text") or "")) for t in read_turns(d)
+                                  if isinstance(t, dict) and t.get("role") == "user"), "")
+                if not title and meta.get("epic") is None:
+                    continue
+                out.append({"id": name, "title": title,
                             "updated_at": meta.get("updated_at") or meta.get("created_at") or "",
                             "epic": meta.get("epic"), "running": name in _PLANNER_BUSY})
     out.sort(key=lambda c: (c["updated_at"], c["id"]), reverse=True)

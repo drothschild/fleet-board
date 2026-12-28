@@ -139,6 +139,17 @@ assert_body "each entry has exactly id, title, updated_at, epic, running" '[.[] 
 assert_body "entry title" '.[0].title' 'second conversation'
 assert_body "entry running false" '.[0].running' 'false'
 
+echo "Case: a conversation without a message is not listed; one stored before titles is listed by its first message"
+E="$(new_conv)"
+api GET /api/architect
+assert_body "a conversation without a message is not listed" '[.[].id] | index("'"$E"'")' 'null'
+api POST "/api/architect/$E/delete" '{}'
+cp "$ADIR/$A/meta.json" "$TMP/meta.keep"
+jq 'del(.title, .created_at, .updated_at, .epic)' "$TMP/meta.keep" > "$ADIR/$A/meta.json"
+api GET /api/architect
+assert_body "a conversation stored before titles is listed by its first message" '.[] | select(.id == "'"$A"'") | .title' "$want"
+cp "$TMP/meta.keep" "$ADIR/$A/meta.json"
+
 echo "Case: reopening a listed conversation shows its turns and a new message continues it"
 api GET "/api/architect/$A"
 assert_body "earlier turns come back" '.turns | length' '2'
@@ -147,7 +158,7 @@ api POST "/api/architect/$A/messages" '{"text":"carry on"}'
 wait_idle "$A"
 api GET "/api/architect/$A"
 assert_body "turns grow to four" '.turns | length' '4'
-if sed -n 1p "$ARGV_LOG" | tr '\037' '\n' | grep -A1 -x -e '--resume' | grep -q 'sess-'; then pass "new message resumes the stored session"; else fail "new message resumes the stored session" "$(sed -n 1p "$ARGV_LOG" | tr '\037' '\n')"; fi
+if sed -n 1p "$ARGV_LOG" | tr '\037' '\n' | grep -A1 -x -e '--resume' | grep -c 'sess-' >/dev/null; then pass "new message resumes the stored session"; else fail "new message resumes the stored session" "$(sed -n 1p "$ARGV_LOG" | tr '\037' '\n')"; fi
 
 echo "Case: a delete request without the X-Fleet-Board header is refused"
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary '{}' "http://127.0.0.1:$PORT/api/architect/$B/delete")"
@@ -192,6 +203,74 @@ api POST "/api/architect/$A/messages" '{"text":"and again"}'
 wait_idle "$A"
 api GET "/api/architect/$A"
 assert_body "a later turn does not add the line again" '[.turns[] | select(.text == "'"$LINE"'")] | length' '1'
+
+echo "Case: the page lists earlier conversations and reopens one"
+if command -v node >/dev/null 2>&1; then
+  cat > "$TMP/page.js" <<'JS'
+"use strict";
+const path = require("node:path");
+const loadBoard = require(process.argv[2]);
+const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name + (cond ? "" : "\t" + info));
+(async () => {
+  const posts = [];
+  let hold = null;
+  const turns = [{role: "user", text: "an old plan"}, {role: "assistant", text: "an old reply"}];
+  const h = loadBoard(path.join(process.argv[3], "board.js"), async (url, opts) => {
+    let data = {};
+    if (url === "/api/board") data = {repo: "acme/toy", states: [{key: "backlog", name: "Backlog"}], cards: [], run: {state: "idle"}};
+    else if (url === "/api/run") data = {state: "idle"};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect") data = [{id: "c1", title: "now"}, {id: "c0", title: "an old plan"}];
+    else if (opts.method === "POST") posts.push(url);
+    else if (url === "/api/architect/c0") { if (hold) await hold; data = {running: false, turns}; }
+    else if (url === "/api/architect/c1") data = {running: true, turns: []};
+    else throw new Error("Unexpected request: " + opts.method + " " + url);
+    return {ok: true, status: 200, json: async () => data};
+  });
+  const S = h.ctx.__test.S;
+  h.ctx.matchMedia = () => ({matches: true});
+  const names = () => h.$("pl-list").children.map((b) => b.textContent).join("|");
+  await h.flush();
+  await h.$("plan-btn").fire("click");
+  await h.flush();
+  ok("the page lists the other conversations by title", names() === "an old plan", names());
+  // A message sent while the other conversation loads keeps the open conversation.
+  let release;
+  hold = new Promise((r) => { release = r; });
+  const opening = h.$("pl-list").children[0].fire("click");
+  h.$("pl-input").value = "a new message";
+  await h.$("pl-send").fire("click");
+  release();
+  await opening;
+  await h.flush();
+  ok("a message sent while another conversation loads stays in the open one", S.pl.id === "c1" && S.pl.turns.length === 1, S.pl.id + " " + JSON.stringify(S.pl.turns));
+  hold = null;
+  await h.$("pl-close").fire("click");
+  await h.$("plan-btn").fire("click");
+  await h.flush();
+  await h.$("pl-list").children[0].fire("click");
+  await h.flush();
+  ok("clicking a listed conversation shows its turns", S.pl.id === "c0" && h.$("pl-transcript").children.length === 2, S.pl.id);
+  ok("after reopening, the list leaves out the open conversation", names() === "now", names());
+  h.$("pl-input").value = "go on";
+  await h.$("pl-send").fire("click");
+  ok("the next message goes to the reopened conversation", posts[posts.length - 1] === "/api/architect/c0/messages", posts.join(" "));
+  process.exit(0);
+})().catch((e) => { ok("the page case ran without an error", false, String(e && e.stack || e)); process.exit(0); });
+JS
+  OUT="$(node "$TMP/page.js" "$SCRIPT_DIR/board-interaction-harness.js" "$SCRIPTS/board-web/static" 2>&1)"
+  while IFS= read -r line; do
+    case "$line" in
+      "ok   "*) pass "${line#ok   }" ;;
+      "FAIL "*) fail "${line#FAIL }" "" ;;
+    esac
+  done <<EOF2
+$OUT
+EOF2
+  case "$OUT" in *"ok   "*|*"FAIL "*) ;; *) fail "the page case produced results" "$OUT" ;; esac
+else
+  echo "  skipped: node not on PATH"
+fi
 
 echo
 echo "passed: $PASS failed: $FAIL"
