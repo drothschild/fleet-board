@@ -720,6 +720,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
   font-size: 14px;
   line-height: 1.55;
 }
+.pl-turn.md { white-space: normal; }
 .pl-turn[data-role="user"] { align-self: flex-end; background: var(--accent-soft); }
 .pl-turn[data-role="assistant"] { align-self: flex-start; background: var(--panel); }
 .pl-foot { display: flex; align-items: flex-end; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--line); }
