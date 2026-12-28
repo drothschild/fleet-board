@@ -164,6 +164,52 @@ class EpicsApi(wc.SupervisorWebContract):
         code, _, _ = self.raw("/api/epics/1/revisions/7")
         self.assertEqual(code, 404)
 
+    def related(self):
+        """E1 and E2 touch at src/a.js, and card 11 of E1 waits on card 21 of E2; E3 is alone."""
+        for title in ("Billing", "Search", "Login"):
+            self.make_epic(title, "Ship " + title)
+        body = "## Scope\n- `src/a.js`\n"
+        self.card(11, "ready", epic=1, body=body, blocked_by=[21])
+        self.card(21, "ready", epic=2, body=body)
+
+    def test_api_epics_rows_carry_touches_and_waits_on_as_lists_of_epic_ids(self):
+        self.related()
+        self.start_web()
+        code, rows = self.http("GET", "/api/epics")
+        self.assertEqual(code, 200, rows)
+        self.assertEqual([(r["id"], r["touches"], r["waits_on"]) for r in rows],
+                         [(1, [2], [2]), (2, [1], []), (3, [], [])])
+
+    def test_api_epics_all_1_gives_a_closed_epic_empty_touches_and_waits_on(self):
+        self.related()
+        self.run_epic("set-state", 2, "closed")
+        self.start_web()
+        code, rows = self.http("GET", "/api/epics?all=1")
+        self.assertEqual(code, 200, rows)
+        self.assertEqual([(r["id"], r["touches"], r["waits_on"]) for r in rows],
+                         [(1, [], []), (2, [], []), (3, [], [])])
+
+    def test_get_api_epics_1_relations_returns_what_the_script_prints_and_epic_9_returns_404(self):
+        self.related()
+        self.start_web()
+        code, body = self.http("GET", "/api/epics/1/relations")
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body, json.loads(self.run_epic("relations", 1)))
+        self.assertEqual(body["touches"], [{"epic": 2, "paths": ["src/a.js"]}])
+        code, body = self.http("GET", "/api/epics/9/relations")
+        self.assertEqual(code, 404, body)
+
+    def test_get_api_epics_1_report_returns_the_text_of_the_script_as_plain_text_and_epic_9_returns_404(self):
+        self.related()
+        self.start_web()
+        code, ctype, text = self.raw("/api/epics/1/report")
+        self.assertEqual(code, 200, text)
+        self.assertTrue(ctype.startswith("text/plain"), ctype)
+        self.assertEqual(text, self.run_epic("report", 1))
+        self.assertIn("# E1: Billing", text)
+        code, _, _ = self.raw("/api/epics/9/report")
+        self.assertEqual(code, 404)
+
     def test_each_new_write_route_is_refused_without_the_X_Fleet_Board_header(self):
         self.world()
         self.start_web()
@@ -209,6 +255,8 @@ function fakeFetch(routes) {
 }
 const zero = {waiting: 0, ready: 0, in_flight: 0, blocked: 0, done: 0, dropped: 0};
 const text = node => node.textContent;
+// the harness joins child nodes with a space
+const flat = node => text(node).replace(/\s+/g, " ").replace(/ ([:,])/g, "$1").trim();
 const links = root => [root, ...root.all()].filter(n => n.tagName === "A");
 const withClass = (root, c) => root.all().filter(n => n.classList.contains(c));
 
@@ -310,6 +358,52 @@ const epic = extra => ({id: 2, title: "Billing", state: "open", effective_state:
     assert.equal(empty.length, 1, "the children box shows the empty note");
     assert.ok(text(empty[0]).includes("No cards yet"));
     assert.equal(withClass(view, "epic-table").length, 0, "no children table in place of the note");
+  });
+
+  await check("The list row shows touches E2 and waits on E3, and no chip when there is neither", async () => {
+    const {view} = await open("/epics", {"/api/epics": [
+      {id: 1, title: "Billing", effective_state: "open", progress: zero, attention: 0, touches: [2], waits_on: [3]},
+      {id: 2, title: "Search", effective_state: "open", progress: zero, attention: 0, touches: [], waits_on: []}]});
+    const rows = withClass(view, "epic-row");
+    assert.deepEqual(withClass(rows[0], "epic-rel").map(text), ["touches E2", "waits on E3"]);
+    assert.equal(withClass(rows[1], "epic-rel").length, 0);
+  });
+
+  await check("The epic page shows the shared paths and the waits, each linked to the other epic", async () => {
+    const {view, errors} = await open("/epics/2", {"/api/epics/2": epic({children: kids}),
+      "/api/epics/2/relations": {touches: [{epic: 4, paths: ["src/a.js", "src/b.js"]}],
+        waits_on: [{epic: 5, child: 7, on: 50}], waited_on_by: [{epic: 6, child: 60, on: 5}]}});
+    assert.deepEqual(errors, []);
+    const rows = withClass(view, "epic-relation");
+    assert.deepEqual(rows.map(flat), ["touches E4: src/a.js, src/b.js", "C7 waits on C50 of E5", "C60 of E6 waits on C5"]);
+    assert.deepEqual(rows.map(r => links(r).map(a => a.getAttribute("href")).filter(h => /^\/epics\//.test(h))),
+      [["/epics/4"], ["/epics/5"], ["/epics/6"]]);
+  });
+
+  await check("The epic page says None when it touches and waits on nothing, and says so when the relations cannot be read", async () => {
+    const none = await open("/epics/2", {"/api/epics/2": epic(),
+      "/api/epics/2/relations": {touches: [], waits_on: [], waited_on_by: []}});
+    assert.equal(flat(withClass(none.view, "epic-relations")[0]), "Other epics None");
+    const gone = await open("/epics/2", {"/api/epics/2": epic()});
+    assert.deepEqual(gone.errors, []);
+    assert.ok(text(withClass(gone.view, "epic-relations")[0]).includes("unexpected fake route"));
+  });
+
+  await check("Report shows the report as literal text and Copy puts it on the clipboard", async () => {
+    const report = "# E2: Billing\n\n<b>not bold</b>\n";
+    const {ui, view} = await open("/epics/2", {"/api/epics/2": epic()});
+    ui.ctx.fetch = async url => ({ok: url === "/api/epics/2/report", status: 200, text: async () => report});
+    const copied = [];
+    ui.ctx.navigator = {clipboard: {writeText: async t => { copied.push(t); }}};
+    const button = label => view.all().find(n => n.tagName === "BUTTON" && text(n) === label);
+    const panel = withClass(view, "epic-report")[0];
+    assert.equal(panel.hidden, true, "hidden until asked for");
+    await button("Report").fire("click");
+    assert.equal(panel.hidden, false);
+    assert.equal(text(withClass(panel, "epic-report-text")[0]), report);
+    assert.equal(panel.all().filter(n => n.tagName === "B").length, 0);
+    await button("Copy").fire("click");
+    assert.deepEqual(copied, [report]);
   });
 
   if (failures.length) { console.log(failures.length + " failed"); process.exit(1); }
