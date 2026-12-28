@@ -40,10 +40,10 @@ async function setup(reduceMotion, patchReply, beforeDraft) {
     calls.push({url, method: opts.method, body: opts.body});
     let data, status = 200;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
-    else if (url === "/api/planner" && opts.method === "POST") data = {id: "c1"};
-    else if (url === "/api/planner/c1/draft") data = {import_id: "imp7"};
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1") data = {running: false, turns: [{role: "user", text: "plan"}, {role: "assistant", text: "reply"}]};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/draft") data = {import_id: "imp7"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1") data = {running: false, turns: [{role: "user", text: "plan"}, {role: "assistant", text: "reply"}]};
     else if (url === "/api/import/imp7") data = {state: "ready", elapsed_s: 2, table: "t", cards: {cards}};
     else if (url === "/api/import/imp7/cards/a" && opts.method === "PATCH") {
       const r = patchReply(JSON.parse(opts.body));

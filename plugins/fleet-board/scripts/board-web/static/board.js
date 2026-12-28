@@ -2716,7 +2716,7 @@ async function openPlanner() {
   $("plan-btn").setAttribute("aria-expanded", "true");
   setPlannerBusy(true);
   $("pl-running").hidden = true;
-  const r = await writeApi("POST", "/api/planner", {});
+  const r = await writeApi("POST", "/api/architect", {});
   if (S.pl !== pl) return;
   if (!r.ok || typeof r.data.id !== "string") {
     showToast("The planner did not start: " + errorText(r), "error");
@@ -2762,7 +2762,7 @@ async function sendPlanner() {
   renderTurns();
   $("pl-input").value = "";
   setPlannerBusy(true);
-  const r = await writeApi("POST", "/api/planner/" + encodeURIComponent(pl.id) + "/messages", { text: text });
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/messages", { text: text });
   if (S.pl !== pl) return;
   if (!r.ok) {
     showToast("Message not sent: " + errorText(r), "error");
@@ -2781,7 +2781,7 @@ async function pollPlanner(pl) {
   if (S.pl !== pl || !pl.busy) return;
   let r;
   try {
-    r = await api("GET", "/api/planner/" + encodeURIComponent(pl.id));
+    r = await api("GET", "/api/architect/" + encodeURIComponent(pl.id));
   } catch (e) {
     r = { ok: false, status: 0, data: { error: "the board server did not answer" } };
   }
@@ -2813,7 +2813,7 @@ async function draftPlanner() {
   if (!pl || !pl.id || pl.busy || !plannerHasUserTurn()) return;
   const text = pl.turns.map(function (t) { return t.text; }).join("\n\n");
   setPlannerBusy(true);
-  const r = await writeApi("POST", "/api/planner/" + encodeURIComponent(pl.id) + "/draft", {});
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/draft", {});
   if (S.pl !== pl) return;
   setPlannerBusy(false);
   if (!r.ok || typeof r.data.import_id !== "string") {
