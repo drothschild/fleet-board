@@ -28,7 +28,7 @@ n="$(grep -c -e '--epic <id>' "$SKILL")"
 if [ "$n" -ge 2 ]; then pass "the skill documents --epic <id>"; else fail "the skill documents --epic <id>" "count $n"; fi
 n="$(grep -c 'epic.sh create' "$SKILL")"
 eq "the skill text names no epic.sh create step" "$n" "0"
-n="$(grep -c -i 'every card' "$SKILL")"
+n="$(grep -c -F 'put that id in the `epic` field of every card.' "$SKILL")"
 if [ "$n" -ge 1 ]; then pass "the skill puts the id on every card"; else fail "the skill puts the id on every card" "count $n"; fi
 n="$(grep -c -i 'run the import again with its id' "$SKILL")"
 if [ "$n" -ge 1 ]; then pass "the skill sends the owner to make a new epic themselves"; else fail "the skill sends the owner to make a new epic themselves" "count $n"; fi
