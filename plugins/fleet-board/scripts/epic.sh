@@ -12,6 +12,8 @@
 #   epic.sh approve-design <id> <file>
 #   epic.sh fail <id> <card>
 #   epic.sh pending
+#   epic.sh relations <id>|--all
+#   epic.sh report <id>
 #
 # create prints {"id": <id>}. A non-empty design file becomes design.md (design_rev 1).
 # read prints the stored epic plus design (text of design.md), log (the lines of log.jsonl),
@@ -36,13 +38,25 @@
 # card with an existing epic, a pr_url and no log line, by card number; a card whose epic
 # cannot be read is left out with a warning.
 #
+# relations prints {touches: [{epic, paths}], waits_on: [{epic, child, on}], waited_on_by:
+# [{epic, child, on}]} over the open epics; --all prints one object with each open epic's
+# relations by id. Only children that are not done or wont_do count. Two epics touch when a
+# child of each, in the same repository, names overlapping Scope paths (tick-plan.sh's rule: a
+# directory covers its descendants), after every path supervisor.scope_ignore matches is
+# dropped; paths holds the narrower path of each overlap. waits_on: this epic's children whose
+# blocked_by names a card (on) of another open epic that is not done; waited_on_by is the same
+# from the other side. A closed epic has no relations.
+# report prints the epic as markdown, from the stored record alone: title, effective state,
+# the first paragraph of the intent, a count per progress state, then Cards, Blocked, Waiting,
+# Departures and Other epics. A section with nothing in it prints None.
+#
 # Exit codes: 0 done, 1 failure, 2 usage, 3 the epic does not exist, 4 record's
 # --expect-rev differs from the stored design_rev.
 set -uo pipefail
 unset CDPATH
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/board-lib.sh"
 
-USAGE="usage: epic.sh create --title-file <f> [--intent-file <f>] [--design-file <f>] [--repo <r>] | read <id> | list [--all] | set-intent <id> <file> | set-state <id> open|closed | clear-attention <id> <index> | record <id> <card> <json-file> [--design-file <f>] [--expect-rev <n>] | approve-design <id> <file> | fail <id> <card> | pending"
+USAGE="usage: epic.sh create --title-file <f> [--intent-file <f>] [--design-file <f>] [--repo <r>] | read <id> | list [--all] | set-intent <id> <file> | set-state <id> open|closed | clear-attention <id> <index> | record <id> <card> <json-file> [--design-file <f>] [--expect-rev <n>] | approve-design <id> <file> | fail <id> <card> | pending | relations <id>|--all | report <id>"
 [ $# -ge 1 ] || fb_die 2 "$USAGE"
 VERB="$1"; shift
 
@@ -67,8 +81,9 @@ case "$VERB" in
       [ -z "$f" ] || [ -f "$f" ] || fb_die 2 "cannot read $f"
     done
     ;;
-  read)
+  read|relations|report)
     [ $# -eq 1 ] || fb_die 2 "$USAGE"
+    if [ "$VERB" = relations ] && [ "$1" = --all ]; then ALL=1; set -- 1; fi
     valid_id "$1" || fb_die 2 "epic id must be a positive integer, got: $1"
     ID="$1"
     ;;
@@ -170,6 +185,98 @@ epic_view() {
     ' "$@"
 }
 
+# epics_relations: prints {"<id>": {title, touches, waits_on, waited_on_by}} for every open epic.
+# One jq pass over the card files.
+epics_relations() {
+  local d i open=""
+  for d in "$(fl_epics_dir)"/*/; do
+    [ -d "$d" ] || continue
+    i="$(basename "$d")"
+    fl_epic_exists "$i" || continue
+    open="$open$(jq -c 'select(.state == "open") | {id, title}' "$d/epic.json")
+"
+  done
+  open="$(printf '%s' "$open" | jq -s -c 'sort_by(.id)')" || return 1
+  set -- "$(fl_cards_dir)"/*.json
+  [ -e "$1" ] || set -- /dev/null
+  jq -s -c --argjson open "$open" --argjson cfg "$FLEET_CFG" "$(cat "$FB_SCRIPTS/path-glob.jq")"'
+    def scope_paths($b): '"$FB_SCOPE_JQ"';
+    # tick-plan.sh overlap, giving the narrower of the two paths
+    def shared($a; $b):
+      if $a == $b or ($a | startswith($b + "/")) then $a
+      elif ($b | startswith($a + "/")) then $b
+      else empty end;
+    ($cfg.supervisor.scope_ignore // []) as $ign
+    | [.[] | select(type == "object")] as $cards
+    | ($cards | map({key: (.number | tostring), value: {state, epic}}) | from_entries) as $by
+    | ($open | map(.id)) as $ids
+    | [$cards[] | select(.epic as $e | $ids | index($e))
+       | select(.state != "done" and .state != "wont_do")] | sort_by(.number)
+    # pg_drop keeps a list whose every path is ignored; here such a card names nothing
+    | map({number, epic, blocked_by: (.blocked_by // []),
+           repo: ((.repo // $cfg.board.repo // "") | ascii_downcase),
+           paths: [scope_paths(.body // "")[] | select(pg_match($ign) | not) | pg_clean | select(. != "")]}) as $live
+    | [$live[] as $c | $c.blocked_by[] | . as $on | $by[$on | tostring]
+       | select(. != null and .state != "done" and .epic != $c.epic)
+       | select(.epic as $e | $ids | index($e))
+       | {from: $c.epic, child: $c.number, to: .epic, on: $on}] as $waits
+    | $open | map(.id as $id | {key: ($id | tostring), value: {
+        title,
+        touches: ([$live[] | select(.epic == $id) as $a | $live[] | select(.epic != $id and .repo == $a.repo) as $b
+                   | $a.paths[] as $x | $b.paths[] as $y | {epic: $b.epic, path: shared($x; $y)}]
+                  | group_by(.epic) | map({epic: .[0].epic, paths: (map(.path) | unique)})),
+        waits_on: [$waits[] | select(.from == $id) | {epic: .to, child, on}],
+        waited_on_by: [$waits[] | select(.to == $id) | {epic: .from, child, on}]}})
+    | from_entries' "$@"
+}
+
+# state_names: prints {canonical state: board name}, the review stages included
+state_names() {
+  local s
+  for s in $FB_STATES $(fb_stage_states); do printf '%s\n%s\n' "$s" "$(fb_state_name "$s")"; done \
+    | jq -Rn -c '[inputs] | [range(0; length; 2) as $i | {key: .[$i], value: .[$i + 1]}] | from_entries'
+}
+
+# epic_report <id>: prints the epic as markdown
+epic_report() {
+  local view rel names
+  view="$(epic_view "$1")" && rel="$(epics_relations)" && names="$(state_names)" || return 1
+  set -- "$(fl_cards_dir)"/*.json
+  [ -e "$1" ] || set -- /dev/null
+  # the view goes in on stdin: a long design must not hit the argument limit
+  printf '%s\n' "$view" | jq -s -r --argjson rel "$rel" --argjson names "$names" '
+    def line: tostring | gsub("[\\s]+"; " ") | sub("^ "; "") | sub(" $"; "");
+    def cell: line | gsub("\\|"; "\\|");
+    def section($h; $rows): "", "## " + $h, "", (if ($rows | length) == 0 then "None." else $rows[] end);
+    def pr: if (. // "") == "" then "none"
+      else . as $u | (try capture("/pull/(?<n>[0-9]+)$").n catch null) as $n
+        | if $n == null then $u | cell else "[#\($n)](\($u))" end end;
+    .[0] as $e | [.[1:][] | select(type == "object")] as $cards
+    | ($cards | map({key: (.number | tostring), value: .}) | from_entries) as $by
+    | ($rel[$e.id | tostring] // {touches: [], waits_on: [], waited_on_by: []}) as $r
+    | def card: "C\(.number) \(.title | line)";
+      def other: "E\(.) \($rel[tostring].title | line)";
+      def reason: [($by[.number | tostring].comments // [])[] | .body | strings
+                   | select(startswith("Waiting for a person:"))] | last
+        | if . == null then "no reason recorded" else split("\n")[0] | sub("^Waiting for a person:"; "") | line end;
+      def unmet: [.blocked_by[] | select($by[tostring].state != "done") | "C\(.)"]
+        | if length == 0 then "no card" else join(", ") end;
+    "# E\($e.id): \($e.title | line)", "", "State: \($e.effective_state)", "",
+    ($e.progress | "Progress: \(.done) done, \(.in_flight) in flight, \(.ready) ready, \(.blocked) blocked, \(.waiting) waiting, \(.dropped) dropped"),
+    section("Intent"; [$e.intent | gsub("\r"; "") | sub("^\\s+"; "") | split("\n[ \t]*\n"; null)[0] // "" | sub("\\s+$"; "") | select(. != "")]),
+    section("Cards"; if ($e.children | length) == 0 then [] else
+      ["| Card | Title | State | Pull request |", "| --- | --- | --- | --- |"]
+      + [$e.children[] | "| C\(.number) | \(.title | cell) | \($names[.state] // .state | cell) | \(.pr_url | pr) |"] end),
+    section("Blocked"; [$e.children[] | select(.progress == "blocked") | "- \(card): \(reason)"]),
+    section("Waiting"; [$e.children[] | select(.progress == "waiting") | "- \(card): waits on \(unmet)"]),
+    section("Departures"; [$e.log[] | select((.departures // []) | length > 0)
+      | "- C\(.card) \($by[.card | tostring].title // "" | line)", (.departures[] | "  - " + line)]),
+    section("Other epics"; [($r.touches[] | "- Touches \(.epic | other): " + (.paths | map("`" + . + "`") | join(", "))),
+      ($r.waits_on[] | "- C\(.child) waits on C\(.on) of \(.epic | other)"),
+      ($r.waited_on_by[] | "- C\(.child) of \(.epic | other) waits on C\(.on)")])
+    ' - "$@"
+}
+
 require_epic() { fl_epic_exists "$1" || fb_die 3 "epic E$1 does not exist"; }
 
 # record_shape <file>: prints recorded, unrecorded or skipped, or nothing for any other content
@@ -262,6 +369,16 @@ case "$VERB" in
   read)
     require_epic "$ID"
     epic_view "$ID" || fb_die 1 "cannot read the cards in $(fl_cards_dir)"
+    ;;
+  relations)
+    [ "$ALL" = 1 ] || require_epic "$ID"
+    REL="$(epics_relations)" || fb_die 1 "cannot read the cards in $(fl_cards_dir)"
+    if [ "$ALL" = 1 ]; then jq -c 'map_values(del(.title))' <<<"$REL"
+    else jq -c --arg id "$((10#$ID))" '.[$id] // {touches: [], waits_on: [], waited_on_by: []} | del(.title)' <<<"$REL"; fi
+    ;;
+  report)
+    require_epic "$ID"
+    epic_report "$ID" || fb_die 1 "cannot read the cards in $(fl_cards_dir)"
     ;;
   list)
     OUTS=""
