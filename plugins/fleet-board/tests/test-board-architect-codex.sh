@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# Plain-bash tests for Codex Planner turns on board-web.py (planner.provider: codex), using a fake codex
+# Plain-bash tests for Codex Planner turns on board-web.py (architect.provider: codex), using a fake codex
 # binary named by FLEET_BOARD_CODEX. Needs python3, curl, jq.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-codex.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-codex.sh
 
 set -uo pipefail
 
@@ -78,7 +78,7 @@ api() {
 }
 wait_idle() {
   for _ in $(seq 1 80); do
-    api GET "/api/planner/$1"
+    api GET "/api/architect/$1"
     [ "$(jq -r .running "$BODY_FILE" 2>/dev/null)" = false ] && return 0
     sleep 0.1
   done
@@ -91,12 +91,12 @@ start_server() { # $1 = planner yaml, $2 = conversation id
   git init -q "$REPO"
   git -C "$REPO" config user.email t@example.com
   git -C "$REPO" config user.name T
-  printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\nplanner:\n%s\n' "$1" > "$REPO/.fleet-board.yml"
+  printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\narchitect:\n%s\n' "$1" > "$REPO/.fleet-board.yml"
   git -C "$REPO" add .fleet-board.yml
   git -C "$REPO" commit -q -m initial
   mkdir -p "$REPO/.fleet-board/cards" "$REPO/.fleet-board/active"
   echo 1 > "$REPO/.fleet-board/next"
-  export FLEET_BOARD_TEST_PLANNER_ID="$2"
+  export FLEET_BOARD_TEST_ARCHITECT_ID="$2"
   FLEET_BOARD_LOG_DIR="$TMP/logs" python3 "$SCRIPTS/board-web.py" --root "$REPO" --port 0 --scripts "$SCRIPTS" \
     > "$TMP/server.out" 2> "$TMP/server.err" < /dev/null &
   SERVER_PID=$!
@@ -107,11 +107,11 @@ start_server() { # $1 = planner yaml, $2 = conversation id
     sleep 0.1
   done
   [ -n "$PORT" ] || { echo "server did not start: $(cat "$TMP/server.err")"; exit 1; }
-  api POST /api/planner '{}'
+  api POST /api/architect '{}'
 }
 restart_same_repo() { # $1 = conversation id; restarts the server on the current $REPO
   kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
-  export FLEET_BOARD_TEST_PLANNER_ID="$1"
+  export FLEET_BOARD_TEST_ARCHITECT_ID="$1"
   FLEET_BOARD_LOG_DIR="$TMP/logs" python3 "$SCRIPTS/board-web.py" --root "$REPO" --port 0 --scripts "$SCRIPTS" \
     > "$TMP/server.out" 2> "$TMP/server.err" < /dev/null &
   SERVER_PID=$!
@@ -127,13 +127,13 @@ argv_of() { sed -n "${1}p" "$ARGV_LOG" | tr '\037' '\n'; }
 has_pair() { printf '%s\n' "$1" | grep -A1 -x -e "$2" | grep -cx -e "$3" >/dev/null; }
 has_arg() { printf '%s\n' "$1" | grep -cx -e "$2" >/dev/null; }
 
-PDIR="$TMP/logs/web/acme-toy/planner"
+PDIR="$TMP/logs/web/acme-toy/architect"
 
 echo "Case: first turn runs codex exec --json -s read-only -m <model> -c developer_instructions=<persona> -o <file> <prompt>"
 echo ok > "$MODE_FILE"
 start_server '  provider: codex
   model: gpt-test' conv1
-api POST /api/planner/conv1/messages '{"text":"first question"}'
+api POST /api/architect/conv1/messages '{"text":"first question"}'
 wait_idle conv1
 a1="$(argv_of 1)"
 if [ "$(printf '%s\n' "$a1" | sed -n '1,4p' | tr '\n' ' ')" = "exec --json -s read-only " ]; then pass "first turn argv starts exec --json -s read-only"; else fail "first turn argv starts exec --json -s read-only" "$a1"; fi
@@ -148,12 +148,12 @@ tid="$(jq -r .thread_id "$PDIR/conv1/meta.json" 2>/dev/null)"
 if [ "$tid" = "thr-1" ]; then pass "meta.json holds thread_id thr-1"; else fail "meta.json holds thread_id thr-1" "got '$tid'"; fi
 
 echo "Case: the reply recorded in the transcript is the contents of the -o file"
-api GET /api/planner/conv1
+api GET /api/architect/conv1
 reply="$(jq -r '.turns[1].text' "$BODY_FILE")"
 if [ "$reply" = "codex reply 1" ]; then pass "transcript reply is the -o file contents"; else fail "transcript reply is the -o file contents" "got '$reply'"; fi
 
 echo "Case: later turns run codex exec resume --json -c sandbox_mode=\"read-only\" -m <model> -o <file> <thread_id> <prompt>"
-api POST /api/planner/conv1/messages '{"text":"second question"}'
+api POST /api/architect/conv1/messages '{"text":"second question"}'
 wait_idle conv1
 a2="$(argv_of 2)"
 if [ "$(printf '%s\n' "$a2" | sed -n '1,3p' | tr '\n' ' ')" = "exec resume --json " ]; then pass "later turn starts exec resume --json"; else fail "later turn starts exec resume --json" "$a2"; fi
@@ -165,27 +165,27 @@ if has_arg "$a2" '-s'; then fail "resume has no -s flag" "$a2"; else pass "resum
 
 echo "Case: on a failed turn the reply is [error] plus the turn.failed message, even when stderr ends with other text"
 echo fail > "$MODE_FILE"
-api POST /api/planner/conv1/messages '{"text":"third question"}'
+api POST /api/architect/conv1/messages '{"text":"third question"}'
 wait_idle conv1
-api GET /api/planner/conv1
+api GET /api/architect/conv1
 reply="$(jq -r '.turns[5].text' "$BODY_FILE")"
 if [ "$reply" = "[error] model not supported on this account" ]; then pass "failed turn reply is [error] + turn.failed message"; else fail "failed turn reply is [error] + turn.failed message" "got '$reply'"; fi
 
-echo "Case: when planner.model is null no -m flag is passed"
+echo "Case: when architect.model is null no -m flag is passed"
 echo ok > "$MODE_FILE"
 : > "$ARGV_LOG"
 start_server '  provider: codex' conv2
-api POST /api/planner/conv2/messages '{"text":"hello"}'
+api POST /api/architect/conv2/messages '{"text":"hello"}'
 wait_idle conv2
 a3="$(argv_of 1)"
-if [ -z "$a3" ]; then fail "codex was run" "no argv logged"; elif has_arg "$a3" '-m'; then fail "no -m flag when planner.model is null" "$a3"; else pass "no -m flag when planner.model is null"; fi
+if [ -z "$a3" ]; then fail "codex was run" "no argv logged"; elif has_arg "$a3" '-m'; then fail "no -m flag when architect.model is null" "$a3"; else pass "no -m flag when architect.model is null"; fi
 if has_arg "$a3" 'exec'; then pass "codex exec was run for the null-model chat"; else fail "codex exec was run for the null-model chat" "$a3"; fi
 
-echo "Case: start_planner records the current planner.provider in meta.json"
+echo "Case: start_planner records the current architect.provider in meta.json"
 echo ok > "$MODE_FILE"
 start_server '  provider: claude' conv3
 prov="$(jq -r .provider "$PDIR/conv3/meta.json" 2>/dev/null)"
-if [ "$prov" = "claude" ]; then pass "start_planner records planner.provider claude in meta.json"; else fail "start_planner records planner.provider claude in meta.json" "got '$prov'"; fi
+if [ "$prov" = "claude" ]; then pass "start_planner records architect.provider claude in meta.json"; else fail "start_planner records architect.provider claude in meta.json" "got '$prov'"; fi
 
 echo "Case: a chat started under claude still runs claude after the config changes to codex"
 FAKE_CLAUDE="$TMP/fake-claude.sh"
@@ -194,22 +194,40 @@ printf '#!/bin/sh\necho called >> "%s"\nexit 0\n' "$CLAUDE_LOG" > "$FAKE_CLAUDE"
 chmod +x "$FAKE_CLAUDE"
 : > "$CLAUDE_LOG"
 : > "$ARGV_LOG"
-printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\nplanner:\n  provider: codex\n' > "$REPO/.fleet-board.yml"
+printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\narchitect:\n  provider: codex\n' > "$REPO/.fleet-board.yml"
 restart_with_claude() { :; }
 FLEET_BOARD_CLAUDE="$FAKE_CLAUDE" restart_same_repo conv3x
 # restart_same_repo keeps the repo, so conv3 (started under claude) is still on disk
-api POST /api/planner/conv3/messages '{"text":"hello"}'
+api POST /api/architect/conv3/messages '{"text":"hello"}'
 wait_idle conv3
 if [ "$(wc -l < "$CLAUDE_LOG" | tr -d ' ')" = 1 ]; then pass "claude chat runs claude after config changes to codex"; else fail "claude chat runs claude after config changes to codex" "claude calls: $(wc -l < "$CLAUDE_LOG")"; fi
 if [ "$(wc -l < "$ARGV_LOG" | tr -d ' ')" = 0 ]; then pass "claude chat does not run codex after config changes to codex"; else fail "claude chat does not run codex after config changes to codex" "codex was called"; fi
 
 echo "Case: a chat started after that config change runs codex"
-api POST /api/planner '{}'
-api POST /api/planner/conv3x/messages '{"text":"hello"}'
+api POST /api/architect '{}'
+api POST /api/architect/conv3x/messages '{"text":"hello"}'
 wait_idle conv3x
 if [ "$(wc -l < "$ARGV_LOG" | tr -d ' ')" = 1 ]; then pass "chat started after the config change runs codex"; else fail "chat started after the config change runs codex" "codex calls: $(wc -l < "$ARGV_LOG")"; fi
 prov="$(jq -r .provider "$PDIR/conv3x/meta.json" 2>/dev/null)"
 if [ "$prov" = "codex" ]; then pass "new chat records provider codex in meta.json"; else fail "new chat records provider codex in meta.json" "got '$prov'"; fi
+
+echo "Case: FLEET_BOARD_TEST_ARCHITECT_ID names the conversation and FLEET_BOARD_TEST_PLANNER_ID is read when it is unset"
+start_server '  provider: claude' abc
+assert_body "ARCHITECT_ID=abc gives the conversation id abc" '.id' 'abc'
+unset FLEET_BOARD_TEST_ARCHITECT_ID
+kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
+FLEET_BOARD_TEST_PLANNER_ID=abc FLEET_BOARD_LOG_DIR="$TMP/logs2" python3 "$SCRIPTS/board-web.py" --root "$REPO" --port 0 --scripts "$SCRIPTS" \
+  > "$TMP/server.out" 2> "$TMP/server.err" < /dev/null &
+SERVER_PID=$!
+PORT=""
+for _ in $(seq 1 50); do
+  line="$(head -n 1 "$TMP/server.out" 2>/dev/null)"
+  case "$line" in "listening on http://127.0.0.1:"*) PORT="${line##*:}"; break ;; esac
+  sleep 0.1
+done
+[ -n "$PORT" ] || { echo "server did not start: $(cat "$TMP/server.err")"; exit 1; }
+api POST /api/architect '{}'
+assert_body "only PLANNER_ID=abc also gives the conversation id abc" '.id' 'abc'
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"

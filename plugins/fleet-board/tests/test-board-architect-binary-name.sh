@@ -3,7 +3,7 @@
 # Plain-bash test: when a planner turn fails with empty stderr, the reply names the binary that actually
 # ran (not a hard-coded "claude"). Needs python3.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-binary-name.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-binary-name.sh
 
 set -uo pipefail
 unset CDPATH

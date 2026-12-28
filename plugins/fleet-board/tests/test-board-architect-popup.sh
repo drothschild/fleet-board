@@ -4,7 +4,7 @@
 # in a modal over the board instead of replacing it. Static markup/CSS checks
 # plus a node DOM-harness run of board.js. Needs node.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-popup.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-popup.sh
 
 set -uo pipefail
 unset CDPATH
@@ -59,10 +59,10 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
     else if (url === "/api/run") data = {state: "idle"};
-    else if (url === "/api/planner" && opts.method === "POST") data = {id: "c1"};
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1/draft") data = {import_id: "imp7"};
-    else if (url === "/api/planner/c1") data = {running: false, turns: [{role: "user", text: "p"}, {role: "assistant", text: "r"}]};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1/draft") data = {import_id: "imp7"};
+    else if (url === "/api/architect/c1") data = {running: false, turns: [{role: "user", text: "p"}, {role: "assistant", text: "r"}]};
     else if (url === "/api/import/imp7") data = {state: "ready", elapsed_s: 1, table: "t", cards: {cards: [{key: "a", title: "A"}]}};
     else throw new Error("Unexpected request: " + opts.method + " " + url);
     return {ok: true, status: 200, json: async () => data};
@@ -141,12 +141,12 @@ async function boot(failStart) {
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
     else if (url === "/api/run") data = {state: "idle"};
-    else if (url === "/api/planner" && opts.method === "POST") {
+    else if (url === "/api/architect" && opts.method === "POST") {
       if (failStart) return {ok: false, status: 500, json: async () => ({error: "boom"})};
       data = {id: "c1"};
     }
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1") data = {running: true, turns: []};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1") data = {running: true, turns: []};
     else throw new Error("Unexpected request: " + opts.method + " " + url);
     return {ok: true, status: 200, json: async () => data};
   });
@@ -201,7 +201,7 @@ async function running(h) {
     S = h.ctx.__test.S;
     await h.$("plan-btn").fire("click");
     await h.flush();
-    ok("When POST /api/planner fails, the planner closes without calling confirm()", h.calls.length === 0 && S.pl === null && h.$("planner-modal").hidden === true, "calls=" + h.calls.length + " pl=" + !!S.pl);
+    ok("When POST /api/architect fails, the planner closes without calling confirm()", h.calls.length === 0 && S.pl === null && h.$("planner-modal").hidden === true, "calls=" + h.calls.length + " pl=" + !!S.pl);
   } catch (e) {
     ok("close confirmation ran without an error", false, String(e && e.message || e));
   }
@@ -234,9 +234,9 @@ async function boot() {
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
     else if (url === "/api/run") data = {state: "idle"};
-    else if (url === "/api/planner" && opts.method === "POST") data = {id: "c1"};
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1") data = {running: false, turns: [{role: "user", text: "p"}, {role: "assistant", text: "r"}]};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1") data = {running: false, turns: [{role: "user", text: "p"}, {role: "assistant", text: "r"}]};
     else throw new Error("Unexpected request: " + opts.method + " " + url);
     return {ok: true, status: 200, json: async () => data};
   });
@@ -328,10 +328,10 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
     else if (url === "/api/run") data = {state: "idle"};
-    else if (url === "/api/planner" && opts.method === "POST") data = {id: "c1"};
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1/draft") data = {import_id: "imp7"};
-    else if (url === "/api/planner/c1") data = {running: false, turns: [{role: "user", text: "p"}, {role: "assistant", text: "r"}]};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1/draft") data = {import_id: "imp7"};
+    else if (url === "/api/architect/c1") data = {running: false, turns: [{role: "user", text: "p"}, {role: "assistant", text: "r"}]};
     else if (url === "/api/import/imp7") data = {state: "ready", elapsed_s: 1, table: "t", cards: {cards: [{key: "a", title: "A"}]}};
     else throw new Error("Unexpected request: " + opts.method + " " + url);
     return {ok: true, status: 200, json: async () => data};

@@ -4,7 +4,7 @@
 # checks on index.html plus a node DOM-harness run of board.js against a fake
 # planner API. Needs node.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-chat-ui.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-chat-ui.sh
 
 set -uo pipefail
 unset CDPATH
@@ -50,10 +50,10 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
     calls.push({url, method: opts.method, body});
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
-    else if (url === "/api/planner" && opts.method === "POST") data = {id: "c1"};
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1/draft") data = {import_id: "imp7"};
-    else if (url === "/api/planner/c1") {
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1/draft") data = {import_id: "imp7"};
+    else if (url === "/api/architect/c1") {
       polls++;
       data = replyDone
         ? {running: false, turns: [{role: "user", text: "pasted plan"}, {role: "assistant", text: "reply one"}]}
@@ -67,12 +67,12 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
   await h.flush();
   try {
     await h.$("plan-btn").fire("click");
-    ok("Plan button opens the chat and starts a conversation", calls.some(c => c.url === "/api/planner" && c.method === "POST") && h.$("planner").hidden === false, JSON.stringify(calls));
+    ok("Plan button opens the chat and starts a conversation", calls.some(c => c.url === "/api/architect" && c.method === "POST") && h.$("planner").hidden === false, JSON.stringify(calls));
     h.$("pl-input").value = "pasted plan";
     await h.$("pl-send").fire("click");
-    ok("sending posts to /api/planner/<id>/messages", calls.some(c => c.url === "/api/planner/c1/messages" && c.method === "POST" && c.body && c.body.text === "pasted plan"), JSON.stringify(calls));
+    ok("sending posts to /api/architect/<id>/messages", calls.some(c => c.url === "/api/architect/c1/messages" && c.method === "POST" && c.body && c.body.text === "pasted plan"), JSON.stringify(calls));
     ok("the input is disabled while a reply is running", h.$("pl-input").disabled === true, "disabled=" + h.$("pl-input").disabled);
-    ok("a running indicator shows while the reply streams", calls.some(c => c.url === "/api/planner/c1/messages") && h.$("pl-running").hidden === false, "hidden=" + h.$("pl-running").hidden);
+    ok("a running indicator shows while the reply streams", calls.some(c => c.url === "/api/architect/c1/messages") && h.$("pl-running").hidden === false, "hidden=" + h.$("pl-running").hidden);
     await runTimers();
     ok("the reply is absent while GET reports running true", !/reply one/.test(h.$("pl-transcript").textContent) && h.$("pl-input").disabled === true, h.$("pl-transcript").textContent);
     replyDone = true;
@@ -80,7 +80,7 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
     ok("the reply appears in the transcript once GET reports running false", /reply one/.test(h.$("pl-transcript").textContent), h.$("pl-transcript").textContent);
     ok("the input is enabled again after the reply", h.$("pl-input").disabled === false, "disabled=" + h.$("pl-input").disabled);
     await h.$("pl-draft").fire("click");
-    ok("Draft cards posts to /api/planner/<id>/draft", calls.some(c => c.url === "/api/planner/c1/draft" && c.method === "POST"), JSON.stringify(calls));
+    ok("Draft cards posts to /api/architect/<id>/draft", calls.some(c => c.url === "/api/architect/c1/draft" && c.method === "POST"), JSON.stringify(calls));
     await runTimers();
     const imp = h.ctx.__test.S.imp;
     ok("Draft cards hands the import id to the existing preview", !!imp && imp.id === "imp7" && calls.some(c => c.url === "/api/import/imp7"), JSON.stringify(imp && imp.id));
@@ -118,14 +118,14 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
     calls.push({url, method: opts.method});
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
-    else if (url === "/api/planner" && opts.method === "POST") data = {id: "c1"};
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1") data = {running: false, turns: []};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1") data = {running: false, turns: []};
     else throw new Error("Unexpected request: " + opts.method + " " + url);
     return {ok: true, status: 200, json: async () => data};
   });
   const runTimers = async () => { const t = h.timers.splice(0); for (const fn of t) { try { await fn(); } catch (e) {} } await h.flush(); };
-  const sends = () => calls.filter(c => c.url === "/api/planner/c1/messages").length;
+  const sends = () => calls.filter(c => c.url === "/api/architect/c1/messages").length;
   // Press a key in the input; returns {sent, prevented}. Lets the reply finish afterwards.
   const press = async (value, extra) => {
     const before = sends();
@@ -169,10 +169,14 @@ $OUT
 EOF
 case "$OUT" in *"ok   "*) ;; *) fail "enter driver produced results" "$OUT" ;; esac
 
-echo "Case: chat and import labels say Planner, not Claude"
+echo "Case: chat and import labels say Architect, not Claude or Planner"
 TITLE="$(grep -o '<h2 id="pl-h"[^>]*>[^<]*</h2>' "$STATIC/index.html" | sed 's/<[^>]*>//g')"
-if [ "$TITLE" = "Plan" ] && ! printf '%s' "$TITLE" | grep -ci claude >/dev/null; then pass "The chat title reads Plan and doesn't contain Claude"; else fail "The chat title reads Plan and doesn't contain Claude" "title: '$TITLE'"; fi
-if grep -q '<span>Planner is replying</span>' "$STATIC/index.html"; then pass "The running indicator reads Planner is replying"; else fail "The running indicator reads Planner is replying" "$(grep -o 'pl-running.*' "$STATIC/index.html" | head -1)"; fi
+if [ "$TITLE" = "Architect" ] && ! printf '%s' "$TITLE" | grep -ci claude >/dev/null; then pass "The chat panel heading reads Architect and doesn't contain Claude"; else fail "The chat panel heading reads Architect and doesn't contain Claude" "title: '$TITLE'"; fi
+BTN="$(tr '\n' ' ' < "$STATIC/index.html" | grep -o '<button[^>]*id="plan-btn"[^>]*>.*</button>' | sed 's/<\/button>.*//; s/<[^>]*>//g' | tr -s ' ' | sed 's/^ //; s/ $//')"
+if [ "$BTN" = "Architect" ]; then pass "The chat button reads Architect"; else fail "The chat button reads Architect" "button text: '$BTN'"; fi
+VISIBLE="$(sed 's/<[^>]*>/ /g' "$STATIC/index.html" | grep -c 'Planner')"
+if [ "$VISIBLE" = 0 ]; then pass "The page holds no visible text Planner"; else fail "The page holds no visible text Planner" "$VISIBLE lines"; fi
+if grep -q '<span>Architect is replying</span>' "$STATIC/index.html"; then pass "The running indicator reads Architect is replying"; else fail "The running indicator reads Architect is replying" "$(grep -o 'pl-running.*' "$STATIC/index.html" | head -1)"; fi
 if grep -q '"Reading the plan"' "$STATIC/board.js" && grep -q '"Finished without grouping the plan into any cards."' "$STATIC/board.js" && grep -q '"Grouped in " + elapsed + " s"' "$STATIC/board.js"; then pass "The import status lines read Reading the plan, Finished without grouping the plan into any cards. and Grouped in N s"; else fail "The import status lines read Reading the plan, Finished without grouping the plan into any cards. and Grouped in N s" "$(grep -n 'imp-last").textContent\|without grouping\|rouped ' "$STATIC/board.js")"; fi
 if grep -qi 'claude' "$STATIC/index.html"; then fail "No text node or placeholder/aria-label attribute in index.html contains Claude" "$(grep -ni claude "$STATIC/index.html" | head -3)"; else pass "No text node or placeholder/aria-label attribute in index.html contains Claude"; fi
 if grep -i 'claude' "$STATIC/board.js" | grep -c '"[^"]*Claude[^"]*"' >/dev/null; then fail "board.js has no user-facing string containing Claude" "$(grep -ni '"[^"]*Claude[^"]*"' "$STATIC/board.js" | head -3)"; else pass "board.js has no user-facing string containing Claude"; fi

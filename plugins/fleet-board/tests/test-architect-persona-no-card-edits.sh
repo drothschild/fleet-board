@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The shipped planner persona must say the planner never creates, moves or
 # edits cards, and must point the user at the Draft cards button.
-# Usage: bash plugins/fleet-board/tests/test-planner-persona-no-card-edits.sh
+# Usage: bash plugins/fleet-board/tests/test-architect-persona-no-card-edits.sh
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"

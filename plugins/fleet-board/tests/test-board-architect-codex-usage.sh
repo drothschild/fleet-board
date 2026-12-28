@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# Plain-bash tests for the token ledger line a Codex Planner turn appends (planner.provider: codex), using a
+# Plain-bash tests for the token ledger line a Codex Planner turn appends (architect.provider: codex), using a
 # fake codex binary named by FLEET_BOARD_CODEX. Needs python3, curl, jq.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-codex-usage.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-codex-usage.sh
 
 set -uo pipefail
 
@@ -60,7 +60,7 @@ api() {
 }
 wait_idle() {
   for _ in $(seq 1 80); do
-    api GET "/api/planner/$1"
+    api GET "/api/architect/$1"
     [ "$(jq -r .running "$BODY_FILE" 2>/dev/null)" = false ] && return 0
     sleep 0.1
   done
@@ -69,12 +69,12 @@ wait_idle() {
 git init -q "$REPO"
 git -C "$REPO" config user.email t@example.com
 git -C "$REPO" config user.name T
-printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\nplanner:\n  provider: codex\n  model: gpt-test\n' > "$REPO/.fleet-board.yml"
+printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\narchitect:\n  provider: codex\n  model: gpt-test\n' > "$REPO/.fleet-board.yml"
 git -C "$REPO" add .fleet-board.yml
 git -C "$REPO" commit -q -m initial
 mkdir -p "$REPO/.fleet-board/cards" "$REPO/.fleet-board/active"
 echo 1 > "$REPO/.fleet-board/next"
-export FLEET_BOARD_TEST_PLANNER_ID=conv1
+export FLEET_BOARD_TEST_ARCHITECT_ID=conv1
 FLEET_BOARD_LOG_DIR="$TMP/logs" python3 "$SCRIPTS/board-web.py" --root "$REPO" --port 0 --scripts "$SCRIPTS" \
   > "$TMP/server.out" 2> "$TMP/server.err" < /dev/null &
 SERVER_PID=$!
@@ -85,13 +85,13 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 [ -n "$PORT" ] || { echo "server did not start: $(cat "$TMP/server.err")"; exit 1; }
-api POST /api/planner '{}'
+api POST /api/architect '{}'
 
 LEDGER="$REPO/.fleet-board/usage.jsonl"
 
 echo "Case: a codex Planner turn appends one planner line to the usage ledger"
 echo ok > "$MODE_FILE"
-api POST /api/planner/conv1/messages '{"text":"first question"}'
+api POST /api/architect/conv1/messages '{"text":"first question"}'
 wait_idle conv1
 if [ "$(wc -l < "$LEDGER" 2>/dev/null | tr -d ' ')" = 1 ]; then pass "a codex Planner turn appends exactly one ledger line"; else fail "a codex Planner turn appends exactly one ledger line" "ledger: $(cat "$LEDGER" 2>/dev/null)"; fi
 line="$(sed -n 1p "$LEDGER" 2>/dev/null)"
@@ -102,7 +102,7 @@ done
 
 echo "Case: a codex turn whose result carries no usage records unknown counts, not zero"
 echo nousage > "$MODE_FILE"
-api POST /api/planner/conv1/messages '{"text":"second question"}'
+api POST /api/architect/conv1/messages '{"text":"second question"}'
 wait_idle conv1
 line2="$(sed -n 2p "$LEDGER" 2>/dev/null)"
 if printf '%s' "$line2" | jq -e '.provider=="codex" and .input==null and .output==null' >/dev/null 2>&1; then pass "codex planner line without usage has null counts"; else fail "codex planner line without usage has null counts" "$line2"; fi
