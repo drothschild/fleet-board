@@ -41,15 +41,15 @@ const allText = n => (n.textContent || "") + (n.children || []).map(allText).joi
 (async () => {
   const cards = [mk(1, {blocks: [2, 3]}), mk(2, {title: "Second", state: "ready"}), mk(3, {title: "Third", state: "done"}), mk(4)];
 
-  await test("Opening the drawer for a card whose detail has blocks: [2, 3] shows one chip each for #2 and #3, with their titles", async () => {
+  await test("Opening the drawer for a card whose detail has blocks: [2, 3] shows one chip each for C2 and C3, with their titles", async () => {
     const h = setup(cards);
     await h.flush();
     await h.ctx.openDrawer(1);
     await h.flush();
     const cs = chips(h);
     assert.equal(cs.length, 2);
-    assert.ok(allText(cs[0]).includes("#2") && allText(cs[0]).includes("Second"));
-    assert.ok(allText(cs[1]).includes("#3") && allText(cs[1]).includes("Third"));
+    assert.ok(allText(cs[0]).includes("C2") && allText(cs[0]).includes("Second"));
+    assert.ok(allText(cs[1]).includes("C3") && allText(cs[1]).includes("Third"));
   });
 
   await test("A chip for a blocked card that is not done gets the open class, and one that is done gets the done class", async () => {

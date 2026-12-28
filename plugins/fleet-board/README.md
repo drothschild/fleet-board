@@ -200,6 +200,12 @@ The implementor, reviewer and fixer of a child card are given the epic's intent 
 section at the end of their prompt (a provider implementor or evidence reviewer sends it to its provider). The premise check is also given the as-built log, so a card that contradicts it
 is `stale`, and a rewrite it proposes keeps to the epic's intent.
 
+### Epics on the board page
+
+The **Epics** link at the top of the board page opens `/epics`: each open epic with a bar split by progress (done, in flight, ready, blocked, waiting, dropped) and a count for each, and a flag when it needs attention. Complete and closed epics appear behind the toggle at the bottom. **New epic** takes a title and an intent and creates an epic with no cards.
+
+`/epics/<id>` is one epic. The attention entries sit under the progress bar, each with a Clear button. Below, the cards table (card, title, state, progress, pull request, depends on, stacked on) and the as-built log, newest first, are on the left; the intent (with Edit) and the design, rendered as markdown with its revision and a menu of earlier revisions, are on the right. A log entry whose record failed is marked `not recorded`. Close epic and Reopen epic set the stored state. The page writes only through `epic.sh`; it reads the same record the supervisor writes.
+
 ## Merger and deploys
 
 Under `merge.policy: auto` the supervisor merges a reviewed PR, runs the card's `## After merge` steps, then runs the **merger**: a role that follows a persona to do project-specific work after a merge, such as a deploy, and to judge a refused merge. It never merges and never moves a card.
@@ -307,7 +313,7 @@ The board is always local: cards are JSON files under `<repo>/.fleet-board/`, wh
 | `blocked_by` | card numbers on this board | the dependency gate, `/fleet-board:status`, the card face |
 | `pr_url` | the card's PR | the card face and drawer |
 
-`board-read.sh <n>` prints them next to the prose body. `pr_url` follows the manager note's `pr`: when the note records a PR, the card gets its URL; a URL you set yourself in the drawer is kept until a note names a different PR. A body you give `board-create.sh` or import with `## Acceptance` and `## Depends on` sections is split into the fields, so plans written the old way still import.
+`board-read.sh <n>` prints them next to the prose body. `pr_url` follows the manager note's `pr`: when the note records a PR, the card gets its URL; a URL you set yourself in the drawer is kept until a note names a different PR. A body you give `board-create.sh` or import with `## Acceptance` and `## Depends on` sections is split into the fields, so plans written the old way still import. The board page and `status.sh` write a card as `C<n>` (a pull request stays `#<n>`); a dependency written `C<n>` or `#<n>` is read the same, and so is a card number typed into the drawer.
 
 Open the page from anywhere in the repo:
 
