@@ -1,6 +1,6 @@
 ---
 name: import-plan
-description: Use when the user has a spec and one or more implementation plans and wants them turned into fleet-board cards - groups plan tasks into PR-sized cards, infers dependencies across repos, shows a dry-run table, and after confirmation creates the cards in dependency order on the local board. Invoke as /fleet-board:import-plan <spec> <plan...> [--status ready] [--preview <file>].
+description: Use when the user has a spec and one or more implementation plans and wants them turned into fleet-board cards - groups plan tasks into PR-sized cards, infers dependencies across repos, shows a dry-run table, and after confirmation creates the cards in dependency order on the local board. Invoke as /fleet-board:import-plan <spec> <plan...> [--status ready] [--epic <id>] [--preview <file>].
 user-invocable: true
 ---
 
@@ -24,6 +24,10 @@ Substitute the real base directory announced when the skill loaded.
 Read the spec and every plan named in the arguments. Note each plan's repo (`owner/repo`).
 `--status ready` in the arguments is passed through; the default is Backlog. `--preview <file>`
 in the arguments makes the run stop after the dry run (see Step 3).
+`--epic <id>` in the arguments names an existing epic: put that id in the `epic` field of every card.
+The dry run refuses an id that has no epic and creates nothing, so relay that and stop. This skill never
+creates an epic: a session is not allowed to. When the owner wants a new epic, tell them to make it on the
+board page or in a terminal and to run the import again with its id.
 
 Read each plan whatever its shape. `import-plan.sh parse` is an optional shortcut, not a
 requirement: it applies only to plans with `## Task N: <title>` headings and `Files:` /
@@ -49,7 +53,14 @@ card lint refuses it (`manual-check`). Put those checks in `why`, after the prob
 `## Human QA` heading with one `- ` bullet each (the card has no separate Human QA field), with no file paths
 or `.md` names in the bullets, and add the `needs-human-qa` label to the card: without it the card never enters Human QA.
 
-Write `{"cards": [...]}` to a cards file. Without `--preview`, that is a file in the system temp
+Write `{"cards": [...]}` to a cards file. With `--preview`, and when the file holds two or more cards and no
+`--epic` was given, add a top-level `epic` object `{"title", "intent", "design"}`, each a non-empty string written
+from the spec or the conversation: the title names the whole change, the intent says why it is made, the design
+says how it is built. Drafting is not creating: the board server makes the epic when the owner creates the cards,
+and neither this skill nor `import-plan.sh` does. A file with one card has no `epic` object, and neither does one
+run with `--epic`.
+
+Without `--preview`, the cards file is a file in the system temp
 directory (create it with `mktemp`). With `--preview <file>`, write it with the Write tool to
 `cards.draft.json` in the directory of `<file>`, and use that file as the cards file below.
 

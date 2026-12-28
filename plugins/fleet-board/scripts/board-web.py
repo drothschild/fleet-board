@@ -466,11 +466,16 @@ def draft_planner(id: str) -> str:
     for t in turns:
         if isinstance(t, dict) and t.get("role") in ("user", "assistant"):
             parts.append("## %s\n\n%s\n" % ("User" if t["role"] == "user" else "Architect", t.get("text", "")))
-    return start_import("\n".join(parts), "backlog")
+    cmeta = read_json_file(pdir / "meta.json")
+    epic = cmeta.get("epic") if isinstance(cmeta, dict) else None
+    return start_import("\n".join(parts), "backlog", conversation=id,
+                        epic=epic if is_int(epic) and epic > 0 else None)
 
 
-def start_import(plan_text: str, status: str) -> str:
-    """Starts the headless preview session for a plan; returns the import id."""
+def start_import(plan_text: str, status: str, conversation=None, epic=None) -> str:
+    """Starts the headless preview session for a plan; returns the import id. conversation is the id of the
+    conversation the plan was drafted from (null for the import form); epic is the existing epic that conversation
+    belongs to, whose id every card gets."""
     cfg, _ = ctx()
     id = new_import_id()
     idir = state_dir(APP["root"], cfg) / "imports" / id
@@ -494,8 +499,12 @@ def start_import(plan_text: str, status: str) -> str:
         write_private_atomic(idir / "meta.json", json.dumps({
             "status": status,
             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "conversation": conversation,
+            "epic": epic,
         }))
         prompt = "/fleet-board:import-plan %s --preview %s" % (idir / "plan.md", idir / "cards.json")
+        if epic is not None:
+            prompt += " --epic %d" % epic
         if status == "ready":
             prompt += " --status ready"
         argv = [
@@ -646,7 +655,7 @@ def import_status(id: str) -> dict:
     created = meta.get("created_numbers") if meta.get("created") else None
     status = {"state": "running", "elapsed_s": import_elapsed(idir, running),
               "last_text": last_session_text(idir / "session.jsonl"),
-              "cards": None, "table": None, "error": None, "created": created}
+              "cards": None, "table": None, "error": None, "created": created, "epic": None}
     if running:
         return status
     record_import_usage(idir)
@@ -659,8 +668,52 @@ def import_status(id: str) -> dict:
         status.update(state="failed", cards=cards,
                       error=derr.rstrip("\n") or "import-plan.sh --dry-run exited %d" % drc)
         return status
-    status.update(state="ready", cards=cards, table=table)
+    status.update(state="ready", cards=cards, table=table, epic=import_epic(meta, cards))
     return status
+
+
+def import_epic(meta: dict, cards):
+    """The epic the import proposes, {title, intent, design, enabled}, or None: an import into an existing epic, one
+    card, or a cards file with no drafted epic proposes none."""
+    if not isinstance(cards, dict) or meta.get("epic") is not None:
+        return None
+    proposal = cards.get("epic")
+    if not isinstance(proposal, dict) or not isinstance(cards.get("cards"), list) or len(cards["cards"]) < 2:
+        return None
+    out = {k: proposal[k] if isinstance(proposal.get(k), str) else "" for k in ("title", "intent", "design")}
+    out["enabled"] = meta.get("epic_enabled") is not False
+    return out
+
+
+def edit_import_epic(id: str, body: dict) -> dict:
+    """Edits the epic a ready import proposes; enabled false makes the import create plain cards."""
+    idir = import_dir(id)
+    edits = {}
+    for field in ("title", "intent", "design"):
+        if field in body:
+            if not isinstance(body[field], str):
+                raise ApiError(400, "%s must be a string" % field)
+            edits[field] = body[field]
+    if "title" in edits and not edits["title"].strip():
+        raise ApiError(400, "title must not be empty")
+    if "enabled" in body and not isinstance(body["enabled"], bool):
+        raise ApiError(400, "enabled must be a boolean")
+    if not edits and "enabled" not in body:
+        raise ApiError(400, "no editable field given (title, intent, design, enabled)")
+    with import_lock(id):
+        meta = read_json_file(idir / "meta.json") or {}
+        if meta.get("created"):
+            raise ApiError(409, "import %s was already created" % id)
+        plan = read_json_file(idir / "cards.json")
+        if import_epic(meta, plan) is None:
+            raise ApiError(409, "import %s proposes no epic" % id)
+        if edits:
+            plan["epic"].update(edits)
+            write_private_atomic(idir / "cards.json", json.dumps(plan))
+        if "enabled" in body:
+            meta["epic_enabled"] = body["enabled"]
+            write_private_atomic(idir / "meta.json", json.dumps(meta))
+        return {"epic": import_epic(meta, plan)}
 
 
 def cancel_import(id: str) -> dict:
@@ -714,7 +767,41 @@ def create_import(id: str, embed: bool, status: str | None = None) -> dict:
         if state["state"] != "ready":
             detail = (": " + state["error"]) if state["state"] == "failed" and state.get("error") else ""
             raise ApiError(409, "import %s is %s, not ready%s" % (id, state["state"], detail))
-        argv = ["bash", os.environ.get("FLEET_BOARD_CREATE") or script("import-plan.sh"), str(idir / "cards.json")]
+        plan = read_json_file(idir / "cards.json")
+        cards_file = idir / "cards.json"
+        epic_id = meta.get("epic")  # an existing epic the conversation belongs to
+        proposal = import_epic(meta, plan)
+        conversation = meta.get("conversation") if isinstance(meta.get("conversation"), str) else None
+        new_epic = epic_id is None and proposal is not None and proposal["enabled"]
+        if new_epic:
+            epic_id = meta.get("made_epic")  # a retry reuses the epic an earlier failed create made
+            if conversation is not None:
+                with _PLANNER_LOCK:
+                    if conversation in _PLANNER_BUSY:
+                        raise ApiError(409, "conversation %s is still replying" % conversation)
+            if epic_id is None:
+                paths = [temp_text(proposal["title"]), temp_text(proposal["intent"]), temp_text(proposal["design"])]
+                try:
+                    erc, eout, eerr = epic_run("create", "--title-file", paths[0], "--intent-file", paths[1],
+                                               "--design-file", paths[2])
+                finally:
+                    for path in paths:
+                        os.unlink(path)
+                try:
+                    epic_id = json.loads(eout)["id"] if erc == 0 else None
+                except (ValueError, KeyError, TypeError):
+                    epic_id = None
+                if not is_int(epic_id):
+                    raise ApiError(409, eerr.rstrip("\n") or "cannot create the epic")
+                meta["made_epic"] = epic_id
+                write_private_atomic(idir / "meta.json", json.dumps(meta))
+        if epic_id is not None:
+            stamped = dict(plan)
+            stamped.pop("epic", None)
+            stamped["cards"] = [dict(c, epic=epic_id) if isinstance(c, dict) else c for c in plan["cards"]]
+            cards_file = idir / "cards.create.json"
+            write_private_atomic(cards_file, json.dumps(stamped))
+        argv = ["bash", os.environ.get("FLEET_BOARD_CREATE") or script("import-plan.sh"), str(cards_file)]
         if (status or meta.get("status")) == "ready":
             argv += ["--status", "ready"]
         rc, out, err = run_script(APP["root"], argv, stdin="y\n" + ("e\n" if embed else "m\n"))
@@ -723,12 +810,54 @@ def create_import(id: str, embed: bool, status: str | None = None) -> dict:
             meta["created"] = True
             meta["created_numbers"] = created
             write_private_atomic(idir / "meta.json", json.dumps(meta))
+        if new_epic:
+            note = (" (E%d was made; it holds the cards created so far)" if created else
+                    " (E%d was made and has no cards; close it or create the cards again)") % epic_id
+        else:
+            note = ""
+        extra = {}
+        if created:
+            extra["created"] = created
+        if new_epic:
+            extra["epic"] = epic_id
         if rc != 0:
-            raise ApiError(409, err.rstrip("\n") or "import-plan.sh exited %d" % rc,
-                           {"created": created} if created else None)
+            raise ApiError(409, (err.rstrip("\n") or "import-plan.sh exited %d" % rc) + note, extra or None)
         if not created:
-            raise ApiError(409, "import-plan.sh created nothing: %s" % (out.strip() or err.strip()))
-    return {"created": created, "output": out}
+            raise ApiError(409, "import-plan.sh created nothing: %s%s" % (out.strip() or err.strip(), note), extra or None)
+        warning = None
+        if new_epic:
+            warning = attach_conversation(epic_id, conversation)
+    reply = {"created": created, "output": out}
+    if epic_id is not None:
+        reply["epic"] = epic_id
+    if warning:
+        reply["warning"] = warning
+    return reply
+
+
+def attach_conversation(epic_id: int, conversation):
+    """Records the conversation in the epic's epic.json and moves its folder under the epic. Returns a warning
+    string when it could not, else None; the cards exist either way."""
+    if conversation is None:
+        return None
+    cfg, dir = ctx()
+    src = state_dir(APP["root"], cfg) / "architect" / conversation
+    if not src.is_dir():
+        return "conversation %s is gone; the epic records none" % conversation
+    edir = Path(dir) / "epics" / str(epic_id)
+    dst = edir / "conversation"
+    try:
+        with _PLANNER_LOCK:
+            ej = read_json_file(edir / "epic.json")
+            if not isinstance(ej, dict):
+                return "cannot read E%d to record its conversation" % epic_id
+            ej["conversation"] = conversation
+            write_private_atomic(edir / "epic.json", json.dumps(ej))
+            shutil.move(str(src), str(dst))
+            touch_meta(dst, epic=epic_id)
+    except OSError as exc:
+        return "cannot move conversation %s under E%d: %s" % (conversation, epic_id, exc)
+    return None
 
 
 EDITABLE_FIELDS = {"title": "str", "why": "str", "labels": "list", "scope": "list",
@@ -786,11 +915,29 @@ PLANNER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def planner_dir(id: str) -> Path:
-    cfg, _ = ctx()
+    cfg, dir = ctx()
     path = state_dir(APP["root"], cfg) / "architect" / id
-    if not PLANNER_ID_RE.match(id) or not path.is_dir():
+    if not PLANNER_ID_RE.match(id):
         raise ApiError(404, "conversation %s not found" % id)
-    return path
+    if path.is_dir():
+        return path
+    moved = epic_conversations(dir).get(id)
+    if moved is None:
+        raise ApiError(404, "conversation %s not found" % id)
+    return moved
+
+
+def epic_conversations(dir) -> dict:
+    """conversation id -> its folder, for every conversation an epic holds under <board.dir>/epics/<id>/conversation."""
+    found = {}
+    root = Path(dir) / "epics"
+    if root.is_dir():
+        for d in root.iterdir():
+            ej = read_json_file(d / "epic.json") if d.is_dir() else None
+            cid = ej.get("conversation") if isinstance(ej, dict) else None
+            if isinstance(cid, str) and PLANNER_ID_RE.match(cid) and (d / "conversation").is_dir():
+                found[cid] = d / "conversation"
+    return found
 
 
 def read_turns(pdir: Path) -> list:
@@ -833,19 +980,21 @@ def conversation_title(text: str) -> str:
 
 
 def list_planners() -> list:
-    cfg, _ = ctx()
+    cfg, dir = ctx()
     root = state_dir(APP["root"], cfg) / "architect"
     out = []
     if root.is_dir():
         with _PLANNER_LOCK:
-            for d in root.iterdir():
-                if not d.is_dir() or not PLANNER_ID_RE.match(d.name):
-                    continue
+            dirs = [d for d in root.iterdir() if d.is_dir() and PLANNER_ID_RE.match(d.name)]
+            # conversations an epic holds keep their place in the list
+            dirs += [d for cid, d in epic_conversations(dir).items() if not (root / cid).is_dir()]
+            for d in dirs:
+                name = d.name if d.parent == root else next(c for c, p in epic_conversations(dir).items() if p == d)
                 meta = read_json_file(d / "meta.json")
                 meta = meta if isinstance(meta, dict) else {}
-                out.append({"id": d.name, "title": meta.get("title") or "",
+                out.append({"id": name, "title": meta.get("title") or "",
                             "updated_at": meta.get("updated_at") or meta.get("created_at") or "",
-                            "epic": meta.get("epic"), "running": d.name in _PLANNER_BUSY})
+                            "epic": meta.get("epic"), "running": name in _PLANNER_BUSY})
     out.sort(key=lambda c: (c["updated_at"], c["id"]), reverse=True)
     return out
 
@@ -2346,6 +2495,10 @@ def create_import_cards(params, body):
     return 200, create_import(params["id"], embed, status)
 
 
+def edit_import_epic_route(params, body):
+    return 200, edit_import_epic(params["id"], body)
+
+
 def edit_import_card_route(params, body):
     return 200, edit_import_card(params["id"], params["key"], body)
 
@@ -2527,6 +2680,7 @@ ROUTES = [
     ("GET", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_import),
     ("POST", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/create", create_import_cards),
     ("POST", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/cancel", cancel_import_session),
+    ("PATCH", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/epic", edit_import_epic_route),
     ("PATCH", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/cards/(?P<key>[A-Za-z0-9][A-Za-z0-9._-]*)", edit_import_card_route),
 ]
 PAGE_ROUTES = [r"/", r"/cards/\d+", r"/epics", r"/epics/\d+"]
