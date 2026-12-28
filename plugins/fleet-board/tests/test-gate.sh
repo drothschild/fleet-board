@@ -397,7 +397,7 @@ for c in "epic.sh record 1 7 f.json" \
   run_hook bash.json "$c"
   assert_blocked "G5 blocks: $c" "$G5MSG"
 done
-for c in "epic.sh read 1" "epic.sh list" "epic.sh list --all" "epic.sh pending" "epic.sh report 1" \
+for c in "epic.sh read 1" "epic.sh list" "epic.sh list --all" "epic.sh pending" "epic.sh report 1" "epic.sh relations 1" \
          "bash plugins/fleet-board/scripts/epic.sh read 1"; do
   run_hook bash.json "$c"
   assert_silent_allow "G5 allows: $c"
