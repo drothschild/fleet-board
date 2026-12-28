@@ -14,8 +14,8 @@
 #       a Scope section that names at least one path
 #   G4  no Bash command runs premise-settle.sh approve, confirm or reject: only a
 #       person decides a premise proposal (propose is the supervisor's, allowed)
-#   G5  no Bash command runs epic.sh with a verb other than read, list, pending or
-#       report: only a person or the supervisor changes an epic. A reader (cat,
+#   G5  no Bash command runs epic.sh with a verb other than read, list, pending,
+#       relations or report: only a person or the supervisor changes an epic. A reader (cat,
 #       sed without e, grep, rg, git diff/log/..., head, tail, wc, diff, ls,
 #       bash -n) may name the script.
 #
@@ -486,7 +486,7 @@ is_runner() {
   return 1
 }
 
-# parse_epic I: epic.sh VERB ... (G5): read, list, pending and report are allowed,
+# parse_epic I: epic.sh VERB ... (G5): read, list, pending, relations and report are allowed,
 # as is the script named as an argument of a reader (seg_reader); such a reader sets
 # READ_ANY (its output may hold the script's text). Any other verb, a verb the hook cannot read, words that xargs
 # appends, and the script in an assignment (X=.../epic.sh git log) make an epic shape,
@@ -497,7 +497,7 @@ parse_epic() {
     [A-Za-z_]*=*) add_shape "epic${US}"; return 0 ;;
   esac
   if [ "$OPEN" != 1 ]; then
-    case "$verb" in read|list|pending|report) return 0 ;; esac
+    case "$verb" in read|list|pending|relations|report) return 0 ;; esac
     seg_reader
     if [ "$SEG_READER" = 1 ] && [ $i -gt $SEG_CW ]; then
       READ_ANY=1
