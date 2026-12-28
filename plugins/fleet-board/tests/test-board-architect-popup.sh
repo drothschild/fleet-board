@@ -176,20 +176,14 @@ async function running(h) {
     await running(h);
     const before = S.pl;
     await h.$("pl-close").fire("click");
-    ok("Clicking pl-close while a planner reply is running calls confirm() once with a message saying the reply will be lost",
-      !!before && before.busy === true && h.calls.length === 1 && /lost/i.test(h.calls[0]), "busy=" + (before && before.busy) + " calls=" + JSON.stringify(h.calls));
-    ok("When confirm() returns false, the planner stays open and S.pl is unchanged",
-      S.pl === before && h.$("planner-modal").hidden === false, "same=" + (S.pl === before) + " modal.hidden=" + h.$("planner-modal").hidden);
-    h.answer = true;
-    await h.$("pl-close").fire("click");
-    ok("When confirm() returns true, S.pl is null and the popup is hidden",
-      S.pl === null && h.$("planner-modal").hidden === true && h.$("planner").hidden === true, "pl=" + !!S.pl + " modal.hidden=" + h.$("planner-modal").hidden);
+    ok("Clicking pl-close while a planner reply is running closes the planner without calling confirm()",
+      !!before && before.busy === true && h.calls.length === 0 && S.pl === null && h.$("planner-modal").hidden === true && h.$("planner").hidden === true, "busy=" + (before && before.busy) + " calls=" + JSON.stringify(h.calls));
 
     h = await boot(false);
     S = h.ctx.__test.S;
     await running(h);
     await pressEscape(h, h.document.body);
-    ok("Pressing Escape while a planner reply is running calls confirm() once", h.calls.length === 1 && !!S.pl, "calls=" + h.calls.length + " pl=" + !!S.pl);
+    ok("Pressing Escape while a planner reply is running closes the planner without calling confirm()", h.calls.length === 0 && S.pl === null, "calls=" + h.calls.length + " pl=" + !!S.pl);
 
     h = await boot(false);
     S = h.ctx.__test.S;
@@ -218,7 +212,7 @@ $OUT2
 EOF3
 case "$OUT2" in *"ok   "*|*"FAIL "*) ;; *) fail "close driver produced results" "$OUT2" ;; esac
 
-echo "Case: closing an idle chat with messages asks first"
+echo "Case: closing an idle chat with messages does not warn"
 DRIVER3="$(mktemp)"
 trap 'rm -f "$DRIVER" "$PATCHED" "$DRIVER2" "$DRIVER3"' EXIT
 cat > "$DRIVER3" <<'JS'
@@ -267,21 +261,15 @@ async function idle(h) {
     const before = S.pl;
     const turns = before && before.turns.slice();
     await h.$("pl-close").fire("click");
-    ok("Clicking pl-close on an idle chat with a user turn calls confirm() once with a message saying the conversation will be lost",
-      !!before && before.busy === false && h.calls.length === 1 && /conversation/i.test(h.calls[0]) && /lost/i.test(h.calls[0]), "busy=" + (before && before.busy) + " calls=" + JSON.stringify(h.calls));
-    ok("When confirm() returns false on an idle chat, the planner stays open and its turns are unchanged",
-      S.pl === before && h.$("planner-modal").hidden === false && JSON.stringify(S.pl.turns) === JSON.stringify(turns), "same=" + (S.pl === before) + " modal.hidden=" + h.$("planner-modal").hidden);
-    h.answer = true;
-    await h.$("pl-close").fire("click");
-    ok("When confirm() returns true on an idle chat, S.pl is null and the popup is hidden",
-      S.pl === null && h.$("planner-modal").hidden === true, "pl=" + !!S.pl + " modal.hidden=" + h.$("planner-modal").hidden);
+    ok("Clicking pl-close on an idle chat with a user turn closes it without any warning that the conversation will be lost",
+      !!before && before.busy === false && h.calls.length === 0 && S.pl === null && h.$("planner-modal").hidden === true, "busy=" + (before && before.busy) + " calls=" + JSON.stringify(h.calls));
 
     h = await boot();
     S = h.ctx.__test.S;
     await idle(h);
     const idleBusy = S.pl && S.pl.busy;
     await pressEscape(h, h.document.body);
-    ok("Pressing Escape on an idle chat with a user turn calls confirm() once", idleBusy === false && h.calls.length === 1 && !!S.pl, "busy=" + idleBusy + " calls=" + h.calls.length + " pl=" + !!S.pl);
+    ok("Pressing Escape on an idle chat with a user turn closes it without calling confirm()", idleBusy === false && h.calls.length === 0 && S.pl === null, "busy=" + idleBusy + " calls=" + h.calls.length + " pl=" + !!S.pl);
   } catch (e) {
     ok("idle close confirmation ran without an error", false, String(e && e.message || e));
   }
