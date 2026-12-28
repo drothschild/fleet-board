@@ -2676,9 +2676,12 @@ function renderTurns() {
   box.replaceChildren();
   for (const t of S.pl.turns) {
     const div = document.createElement("div");
-    div.className = "pl-turn";
+    const text = String(t.text);
+    const rich = t.role === "assistant" && text.indexOf("[error]") !== 0;
+    div.className = rich ? "pl-turn md" : "pl-turn";
     div.dataset.role = t.role;
-    div.textContent = String(t.text);
+    if (rich) div.appendChild(md(text));
+    else div.textContent = text;
     box.appendChild(div);
   }
   box.scrollTop = box.scrollHeight;
