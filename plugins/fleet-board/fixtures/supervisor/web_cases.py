@@ -142,7 +142,8 @@ class SupervisorWebContract(unittest.TestCase):
         self.assertIs(payload["running"], False)
         self.assertIsNone(payload["run"])
         self.assertIn("all_time", payload)
-        self.assertIn("planner", payload)
+        self.assertIn("architect", payload)
+        self.assertNotIn("planner", payload)
         for action in ("pause", "resume", "stop"):
             code, body = self.http("POST", "/api/supervisor/" + action, {"request_id": "r", "expected_revision": 0})
             self.assertEqual((code, body.get("code")), (409, "not_running"), action)
@@ -612,7 +613,7 @@ class SupervisorWebContract(unittest.TestCase):
         return board
 
     def test_usage_route_works_with_no_supervisor(self):
-        self.write_ledger(self.ledger_line(), self.ledger_line(card=None, kind="planner", input=7, output=1,
+        self.write_ledger(self.ledger_line(), self.ledger_line(card=None, kind="architect", input=7, output=1,
                                                                cache_write=0, cache_read=0),
                           self.ledger_line(card=4, input=None))
         self.start_web()
@@ -622,7 +623,8 @@ class SupervisorWebContract(unittest.TestCase):
         self.assertEqual(body["all_time"]["input"], 10)
         self.assertEqual(body["all_time"]["unknown"], 1)
         self.assertIs(body["all_time"]["partial"], True)
-        self.assertEqual(body["planner"]["total"], 8)
+        self.assertEqual(body["architect"]["total"], 8)
+        self.assertNotIn("planner", body)
         code, body = self.http("GET", "/api/cards/3/usage")
         self.assertEqual(code, 200, body)
         self.assertEqual(body["card"], 3)
@@ -635,7 +637,7 @@ class SupervisorWebContract(unittest.TestCase):
         self.write_ledger(self.ledger_line(column="in_progress"),
                           self.ledger_line(card=4, column="in_progress", input=100),
                           self.ledger_line(column="review_security", input=None),
-                          self.ledger_line(card=None, kind="planner", column="in_progress", input=7000))
+                          self.ledger_line(card=None, kind="architect", column="in_progress", input=7000))
         self.start_web()
         code, body = self.http("GET", "/api/usage")
         self.assertEqual(code, 200, body)
@@ -1015,7 +1017,8 @@ class SupervisorWebContract(unittest.TestCase):
         self.assertIs(body["running"], False)
         self.assertIsNone(body["run"])
         self.assertIsNone(body["all_time"])
-        self.assertIsNone(body["planner"])
+        self.assertIsNone(body["architect"])
+        self.assertNotIn("planner", body)
         self.assertTrue(body["error"])
 
     def test_a_launch_that_exits_1_waits_briefly_for_the_winning_supervisor(self):

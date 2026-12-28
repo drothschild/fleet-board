@@ -317,6 +317,10 @@ def _usage(args, env, stdout, transport):
             root = _board_root(env)
             transport = _socket_transport(_socket_for(root, env))
         result = transport(request)
+        if "planner" in result and "architect" not in result:
+            # a supervisor started before the rename still answers with the old key
+            result = dict(result, architect=result["planner"])
+            del result["planner"]
     except (FileNotFoundError, ConnectionRefusedError, errors.UnsafeSocketDir):
         # An unsafe socket location is never connected to: it means no supervisor runs here.
         if root is None:
@@ -405,7 +409,7 @@ def _human_usage(result):
     else:
         lines.append("this run: " + (_tokens(result["run"]) if result.get("run") else "no supervisor running"))
         lines.append("all time: " + _tokens(result["all_time"]))
-        lines.append("planner:  " + _tokens(result["planner"]))
+        lines.append("architect: " + _tokens(result["architect"]))
     if result.get("warning"):
         lines.append("warning: " + result["warning"])
     return "\n".join(lines)

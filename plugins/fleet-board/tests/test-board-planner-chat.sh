@@ -174,12 +174,12 @@ echo "Case: each planner turn adds one planner line to the token ledger, never a
 LEDGER="$REPO/.fleet-board/usage.jsonl"
 if [ "$(wc -l < "$LEDGER" 2>/dev/null | tr -d ' ')" = 3 ]; then pass "three turns, three ledger lines"; else fail "three turns, three ledger lines" "ledger: $(cat "$LEDGER" 2>/dev/null)"; fi
 first="$(sed -n 1p "$LEDGER" 2>/dev/null)"
-for f in '.kind=="planner"' '.started_at!=null and .started_at<=.ended_at' '.card==null' '.column==null' '.action=="planner"' '.role==null' '.provider=="claude"' \
+for f in '.kind=="architect"' '.started_at!=null and .started_at<=.ended_at' '.card==null' '.column==null' '.action=="architect"' '.role==null' '.provider=="claude"' \
          '.input==11' '.output==5' '.cache_write==3' '.cache_read==2'; do
   if printf '%s' "$first" | jq -e "$f" >/dev/null 2>&1; then pass "planner line: $f"; else fail "planner line: $f" "$first"; fi
 done
 USAGE_JSON="$(FLEET_BOARD_DOMAIN="$REPO" FLEET_BOARD_SUPERVISOR_SOCKET="$TMP/no-such.sock" bash "$SCRIPTS/supervisor.sh" usage --json 2>&1)"
-if printf '%s' "$USAGE_JSON" | jq -e '.planner.input==33 and .planner.output==15 and .all_time.total==0' >/dev/null 2>&1; then pass "supervisor usage shows planner tokens apart from card totals"; else fail "supervisor usage shows planner tokens apart from card totals" "$USAGE_JSON"; fi
+if printf '%s' "$USAGE_JSON" | jq -e '.architect.input==33 and .architect.output==15 and .all_time.total==0' >/dev/null 2>&1; then pass "supervisor usage shows planner tokens apart from card totals"; else fail "supervisor usage shows planner tokens apart from card totals" "$USAGE_JSON"; fi
 
 echo "Case: a stuck ledger lock never leaves the conversation still replying"
 python3 - "$LEDGER.lock" "$TMP/unlock" <<'PY' &
@@ -367,7 +367,7 @@ assert_body "chat is idle after the research round" '.running' 'false'
 
 echo "Case: research sessions add lines to the planner usage ledger"
 if [ "$(wc -l < "$LEDGER" | tr -d ' ')" = $((LL + 3)) ]; then pass "planner turn, research and follow-up add three ledger lines"; else fail "planner turn, research and follow-up add three ledger lines" "ledger: $(tail -n 4 "$LEDGER")"; fi
-if [ "$(jq -s '[.[] | select(.kind=="planner" and .action=="research")] | length' "$LEDGER")" = 1 ]; then pass "one ledger line has kind planner and action research"; else fail "one ledger line has kind planner and action research" "$(tail -n 4 "$LEDGER")"; fi
+if [ "$(jq -s '[.[] | select(.kind=="architect" and .action=="research")] | length' "$LEDGER")" = 1 ]; then pass "one ledger line has kind planner and action research"; else fail "one ledger line has kind planner and action research" "$(tail -n 4 "$LEDGER")"; fi
 
 echo "Case: a research session that fails gives the planner an error line and the chat stays usable"
 LB="$(wc -l < "$ARGV_LOG" | tr -d ' ')"

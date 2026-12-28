@@ -14,7 +14,7 @@ DEFAULT_DIR = '.fleet-board'
 KEYS = ('run_id', 'card', 'kind', 'column', 'action', 'role', 'provider', 'model', 'input', 'output',
         'cache_write', 'cache_read', 'started_at', 'ended_at', 'log')
 COUNTS = ('input', 'output', 'cache_write', 'cache_read')
-KINDS = ('card', 'planner')
+KINDS = ('card', 'architect', 'planner')   # `planner` is the old name of `architect`; read as one
 _TEXT = ('run_id', 'column', 'action', 'role', 'provider', 'model', 'started_at', 'ended_at', 'log')
 
 
@@ -29,7 +29,7 @@ def _problem(line):
     if set(line) != set(KEYS):
         return 'keys differ from the ledger keys'
     if line['kind'] not in KINDS:
-        return 'kind must be card or planner'
+        return 'kind must be card, architect or planner'
     card = line['card']
     if card is not None and (type(card) is not int or card <= 0):
         return 'card must be null or a positive integer'
@@ -85,6 +85,8 @@ def read(root, board_dir=DEFAULT_DIR, warn=None):
         if _problem(value):
             skipped += 1
         else:
+            if value['kind'] == 'planner':
+                value['kind'] = 'architect'   # stored lines are never rewritten
             lines.append(value)
     if skipped and warn is not None:
         warn('%d unreadable line%s skipped in %s; totals are partial'
@@ -125,7 +127,7 @@ def drilldown(lines, card, skipped=0):
 
 def by_column(lines, skipped=0):
     """All-time card totals per board column: `{column: totals}` for the columns that have a card line, each
-    through `totals`. Planner lines are left out (the planner has its own total) and so is a card line with no
+    through `totals`. Architect lines are left out (the Architect has its own total) and so is a card line with no
     column; a column with no line is absent, never a 0."""
     rows = {}
     for line in lines:
@@ -136,9 +138,9 @@ def by_column(lines, skipped=0):
 
 def summary(lines, skipped=0, run_id=None):
     """What the `usage` command shows: this run (None when no supervisor) and all time, both for card work, the
-    planner on its own line, and the card totals per column."""
+    Architect on its own line, and the card totals per column."""
     return {'run': None if run_id is None else totals(lines, run_id=run_id, kind='card', skipped=skipped),
-            'all_time': totals(lines, kind='card', skipped=skipped), 'planner': totals(lines, kind='planner', skipped=skipped),
+            'all_time': totals(lines, kind='card', skipped=skipped), 'architect': totals(lines, kind='architect', skipped=skipped),
             'columns': by_column(lines, skipped), 'skipped': skipped}
 
 
