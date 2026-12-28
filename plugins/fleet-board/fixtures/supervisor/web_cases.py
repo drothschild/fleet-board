@@ -142,7 +142,8 @@ class SupervisorWebContract(unittest.TestCase):
         self.assertIs(payload["running"], False)
         self.assertIsNone(payload["run"])
         self.assertIn("all_time", payload)
-        self.assertIn("planner", payload)
+        self.assertIn("architect", payload)
+        self.assertNotIn("planner", payload)
         for action in ("pause", "resume", "stop"):
             code, body = self.http("POST", "/api/supervisor/" + action, {"request_id": "r", "expected_revision": 0})
             self.assertEqual((code, body.get("code")), (409, "not_running"), action)
@@ -1016,7 +1017,8 @@ class SupervisorWebContract(unittest.TestCase):
         self.assertIs(body["running"], False)
         self.assertIsNone(body["run"])
         self.assertIsNone(body["all_time"])
-        self.assertIsNone(body["planner"])
+        self.assertIsNone(body["architect"])
+        self.assertNotIn("planner", body)
         self.assertTrue(body["error"])
 
     def test_a_launch_that_exits_1_waits_briefly_for_the_winning_supervisor(self):
