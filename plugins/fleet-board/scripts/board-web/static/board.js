@@ -365,6 +365,12 @@ function renderStuck(board) {
 
 // renderBoard(board, force): builds the columns when the state list changes,
 // then re-renders only the columns whose cards changed (all with force).
+// epicFilter(): the epic id in the page's ?epic=<id> query, or null when the board shows every card.
+function epicFilter() {
+  const m = /^\??(?:.*&)?epic=([1-9][0-9]*)(?:&.*)?$/.exec(String(location.search || ""));
+  return m ? Number(m[1]) : null;
+}
+
 function renderBoard(board, force) {
   if (S.dragging !== null) {
     S.pendingBoard = board;
@@ -390,7 +396,9 @@ function renderBoard(board, force) {
   for (const s of board.states) byState[s.key] = [];
   for (const c of board.cards) stateOf[c.number] = c.state;
   const unknown = [];
+  const only = epicFilter();
   for (const c of board.cards) {
+    if (only !== null && !(c.epic && c.epic.id === only)) continue;
     // the open blockers depend on other cards: kept on the card so a column
     // re-renders when only a blocker's state changed
     c.open_blockers = (Array.isArray(c.blocked_by) ? c.blocked_by : []).filter(function (b) {
@@ -705,6 +713,11 @@ function renderCard(c, repo) {
   if (attn) id.appendChild(el("span", "card-attention-badge", "ATTENTION"));
   if (c.proposal_kind === "rewrite") id.appendChild(el("span", "card-proposal-badge", "Rewrite proposed"));
   if (c.proposal_kind === "close") id.appendChild(el("span", "card-proposal-badge", "Already built?"));
+  if (c.epic && Number.isInteger(c.epic.id)) {
+    const chip = el("span", "card-epic", "E" + c.epic.id);
+    if (c.epic.title) chip.title = c.epic.title;
+    id.appendChild(chip);
+  }
   if (c.acceptance_count > 0) id.appendChild(el("span", "card-acc", c.acceptance_count + " acceptance"));
   li.appendChild(id);
 
@@ -931,6 +944,8 @@ async function openDrawer(n, opener) {
     acc: [],
     blk: [],
     pr: null,
+    epic: null,
+    epics: [],
     opener: opener || (prev ? prev.opener : document.activeElement),
     seq: prev ? prev.seq + 1 : 1,
     busy: false,
@@ -942,6 +957,7 @@ async function openDrawer(n, opener) {
   if (n === null) {
     renderDrawer(null);
     fillRepoPicker();
+    loadEpicPicker(d);
     history.replaceState(null, "", "/");
     $("dr-title").focus();
     return;
@@ -955,12 +971,13 @@ async function openDrawer(n, opener) {
   }
   renderDrawer(card);
   $("dr-title").focus();
+  loadEpicPicker(d);
   loadCardUsage(d);
   loadCardTranscripts(d);
 }
 
 const DRAWER_FIELDS = ["dr-title", "dr-state", "dr-body", "dr-label-input", "dr-acc-input", "dr-blk-input",
-  "dr-pr-edit", "dr-pr-clear", "dr-pr-input", "dr-pr-done", "dr-comment", "dr-comment-btn"];
+  "dr-epic-pick", "dr-pr-edit", "dr-pr-clear", "dr-pr-input", "dr-pr-done", "dr-comment", "dr-comment-btn"];
 
 // clearDrawer(n): empties every field, the comment box and the label input,
 // and disables them until renderDrawer fills them, so nothing typed or shown
@@ -977,6 +994,8 @@ function clearDrawer(n) {
   $("dr-state").replaceChildren();
   $("dr-repo").replaceChildren();
   $("dr-repo").hidden = true;
+  $("dr-epic").replaceChildren();
+  $("dr-epic-pick").replaceChildren();
   $("dr-preview").replaceChildren();
   $("dr-labels").replaceChildren();
   $("dr-acc").replaceChildren();
@@ -1064,7 +1083,7 @@ function renderDrawer(card) {
   const isNew = card === null;
   d.card = card;
   d.base = isNew
-    ? { title: "", body: "", labels: [], state: "backlog", acceptance: [], blocked_by: [], pr_url: null }
+    ? { title: "", body: "", labels: [], state: "backlog", acceptance: [], blocked_by: [], pr_url: null, epic: null }
     : {
         title: card.title || "",
         body: typeof card.body === "string" ? card.body : "",
@@ -1073,11 +1092,13 @@ function renderDrawer(card) {
         acceptance: (Array.isArray(card.acceptance) ? card.acceptance : []).slice(),
         blocked_by: (Array.isArray(card.blocked_by) ? card.blocked_by : []).slice(),
         pr_url: typeof card.pr_url === "string" && card.pr_url ? card.pr_url : null,
+        epic: card.epic && Number.isInteger(card.epic.id) ? card.epic.id : null,
       };
   d.labels = d.base.labels.slice();
   d.acc = d.base.acceptance.slice();
   d.blk = d.base.blocked_by.slice();
   d.pr = d.base.pr_url;
+  d.epic = d.base.epic;
   setDrawerFields(true);
 
   const drawer = $("drawer");
@@ -1099,6 +1120,7 @@ function renderDrawer(card) {
   renderDrawerMeta();
   renderHold(card);
   renderStack(card);
+  renderEpic(card);
   setAcceptError("");
   syncAccept();
   renderPremise();
@@ -1137,6 +1159,57 @@ function renderStack(card) {
   let sum = field.querySelector(".dr-stack-summary");
   if (!sum) { sum = el("span", "sr-only dr-stack-summary"); field.appendChild(sum); }
   sum.textContent = on === null ? "" : "stacked on " + cardRef(on) + (text ? " " + text : "");
+}
+
+// renderEpic(card | null): the card's epic as "E<id> <title>" linking to its page, and the picker.
+function renderEpic(card) {
+  const view = $("dr-epic");
+  view.replaceChildren();
+  const e = card && card.epic && Number.isInteger(card.epic.id) ? card.epic : null;
+  view.hidden = e === null;
+  if (e !== null) {
+    const a = el("a", "dr-epic-link", "E" + e.id + (e.title ? " " + e.title : ""));
+    a.setAttribute("href", "/epics/" + e.id);
+    view.appendChild(a);
+  }
+  fillEpicPicker();
+}
+
+// fillEpicPicker(): None plus every open epic, and the card's current epic even when it is not listed.
+function fillEpicPicker() {
+  const d = S.drawer;
+  const sel = $("dr-epic-pick");
+  if (!d) return;
+  const frag = document.createDocumentFragment();
+  const none = el("option", null, "None");
+  none.value = "";
+  frag.appendChild(none);
+  const seen = {};
+  const add = function (id, title) {
+    if (seen[id]) return;
+    seen[id] = true;
+    const opt = el("option", null, "E" + id + (title ? " " + title : ""));
+    opt.value = String(id);
+    frag.appendChild(opt);
+  };
+  const cur = d.card && d.card.epic && Number.isInteger(d.card.epic.id) ? d.card.epic : null;
+  (d.epics || []).forEach(function (e) { add(e.id, e.title); });
+  if (cur) add(cur.id, cur.title);
+  sel.replaceChildren(frag);
+  sel.value = d.epic === null ? "" : String(d.epic);
+}
+
+// loadEpicPicker(d): fetches the open epics for the picker; a failed fetch leaves the picker with None.
+async function loadEpicPicker(d) {
+  let r;
+  try {
+    r = await api("GET", "/api/epics");
+  } catch (e) {
+    return;
+  }
+  if (S.drawer !== d || !r.ok || !Array.isArray(r.data)) return;
+  d.epics = r.data.filter(function (e) { return e && Number.isInteger(e.id) && (!e.effective_state || e.effective_state === "open"); });
+  fillEpicPicker();
 }
 
 // fillRepoPicker(): the new-card Repo select, shown only when the board lists other repos.
@@ -1709,6 +1782,7 @@ function drawerEdits() {
     acceptance: accItems(d.acc),
     blocked_by: d.blk.slice(),
     pr_url: d.pr,
+    epic: d.epic,
   };
 }
 
@@ -1723,7 +1797,7 @@ function isDirty() {
   const e = drawerEdits();
   return e.title !== d.base.title || e.body !== d.base.body || e.state !== d.base.state ||
     !same(e.labels, d.base.labels) || !same(e.acceptance, d.base.acceptance) ||
-    !same(e.blocked_by, d.base.blocked_by) || e.pr_url !== d.base.pr_url;
+    !same(e.blocked_by, d.base.blocked_by) || e.pr_url !== d.base.pr_url || e.epic !== d.base.epic;
 }
 
 // updateDirty(): Save is the page's one filled button only while there is
@@ -1779,6 +1853,7 @@ async function saveDrawer() {
       acceptance: e.acceptance, blocked_by: e.blocked_by,
     };
     if (!$("dr-repo").hidden) payload.repo = $("dr-repo").value;
+    if (e.epic !== null) payload.epic = e.epic;
     const r = await writeApi("POST", "/api/cards", payload);
     if (S.drawer !== d) return;
     setDrawerBusy(false);
@@ -1807,6 +1882,7 @@ async function saveDrawer() {
   if (!same(e.acceptance, d.base.acceptance)) patch.acceptance = e.acceptance;
   if (!same(e.blocked_by, d.base.blocked_by)) patch.blocked_by = e.blocked_by;
   if (e.pr_url !== d.base.pr_url) patch.pr_url = e.pr_url;
+  if (e.epic !== d.base.epic) patch.epic = e.epic;
   if (Object.keys(patch).length) {
     const r = await writeApi("PATCH", "/api/cards/" + n, patch);
     if (!r.ok) {
@@ -2046,6 +2122,13 @@ function bindDrawer() {
   $("dr-comment-btn").addEventListener("click", submitComment);
   $("dr-title").addEventListener("input", updateDirty);
   $("dr-state").addEventListener("change", updateDirty);
+  $("dr-epic-pick").addEventListener("change", function () {
+    const d = S.drawer;
+    if (!d) return;
+    const v = $("dr-epic-pick").value;
+    d.epic = v === "" ? null : Number(v);
+    updateDirty();
+  });
   $("dr-body").addEventListener("input", function () {
     renderBodyPreview();
     updateDirty();
@@ -3743,7 +3826,7 @@ async function showEpicPage(id, seq) {
   const cols = el("div", "epic-cols");
   const left = el("div", "epic-left");
   const right = el("div", "epic-right");
-  left.appendChild(epicChildren(kids));
+  left.appendChild(epicChildren(kids, e.id));
   left.appendChild(epicLog(e, kids));
   right.appendChild(epicIntent(e, reload));
   right.appendChild(epicDesign(e));
@@ -3753,9 +3836,10 @@ async function showEpicPage(id, seq) {
   v.replaceChildren(epicLink("/epics", "← Epics", "epic-back"), head, bar, attention, cols);
 }
 
-function epicChildren(kids) {
+function epicChildren(kids, epicId) {
   const box = el("section", "epic-box");
   box.appendChild(el("h3", "epic-box-title", "Cards"));
+  if (epicId !== undefined && kids.length) box.appendChild(epicLink("/?epic=" + epicId, "Show these cards on the board", "epic-board-link"));
   if (!kids.length) {
     box.appendChild(el("p", "epic-empty", "No cards yet"));
     return box;
