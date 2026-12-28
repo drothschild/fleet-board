@@ -194,6 +194,13 @@ draft_conv
 draft_and_wait
 assert_body "preview epic is null" '.epic' 'null'
 
+echo "Case: a one-card file that holds an epic object still previews epic null"
+jq '. + {epic: {title: "T", intent: "I", design: "D"}}' "$TMP/one.json" > "$TMP/one-epic.json"
+new_case "$TMP/one-epic.json"
+draft_conv
+draft_and_wait
+assert_body "preview epic is null despite the epic object" '.epic' 'null'
+
 echo "Case: PATCH epic edits the intent, and create makes the epic with its cards and conversation"
 new_case "$TMP/two.json"
 draft_conv
