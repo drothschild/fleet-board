@@ -179,7 +179,7 @@ for st in $STATES; do
     title="$(jq -r '.title // "" | gsub("[[:cntrl:]]"; " ")' <<<"$row")"
     fb_valid_number "$n" || fb_die 1 "the $st column lists a non-numeric card: $n"
     if ! note="$(bash "$FLEET_SCRIPTS/note.sh" get "$n" </dev/null)"; then
-      printf '  #%s %s · note unreadable\n' "$n" "$title"
+      printf '  C%s %s · note unreadable\n' "$n" "$title"
       RC=1
       continue
     fi
@@ -203,13 +203,13 @@ for st in $STATES; do
       def v: if . == null then "—" else tostring | gsub("[[:cntrl:]]"; " ") end;
       def m($k): if type == "object" then .[$k] | v else "—" end;
       def stk: if (.stack | type) == "object" and (.stack.parent | type) == "number"
-        then " · stacked on #\(.stack.parent | floor)"
+        then " · stacked on C\(.stack.parent | floor)"
           + (if (.stack.attention | type) == "string" then " · landing needs attention: \(.stack.attention | v)" else "" end)
         else "" end;
-      "  #\($n) \($t) · round \(.round | v) · PR \(if .pr == null then "—" else "#\(.pr)" end) · \(if $stage == "" then "\(.models | m("implementor"))/\(.models | m("reviewer"))"
+      "  C\($n) \($t) · round \(.round | v) · PR \(if .pr == null then "—" else "#\(.pr)" end) · \(if $stage == "" then "\(.models | m("implementor"))/\(.models | m("reviewer"))"
         elif $sprov != "" then "\(.models | m("fixer"))/\($sprov):\($smodel)"
         else "\(.models | m("fixer"))/\($sagent)@\($smodel)" end)\($sfx)\(stk)"' \
-      <<<"$note" || { printf '  #%s %s · note unreadable\n' "$n" "$title"; RC=1; }
+      <<<"$note" || { printf '  C%s %s · note unreadable\n' "$n" "$title"; RC=1; }
   done <<<"$ROWS"
 done
 

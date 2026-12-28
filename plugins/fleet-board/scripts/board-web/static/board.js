@@ -93,6 +93,9 @@ function formatModels(models) {
   };
 }
 
+// cardRef(n): how the page writes a card, C12; a pull request stays #12.
+function cardRef(n) { return "C" + n; }
+
 // prNumber(url): the pull number in a github.com pull URL, or null.
 const PR_URL_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/([1-9][0-9]*)$/;
 function prNumber(url) {
@@ -362,6 +365,12 @@ function renderStuck(board) {
 
 // renderBoard(board, force): builds the columns when the state list changes,
 // then re-renders only the columns whose cards changed (all with force).
+// epicFilter(): the epic id in the page's ?epic=<id> query, or null when the board shows every card.
+function epicFilter() {
+  const m = /^\??(?:.*&)?epic=([1-9][0-9]*)(?:&.*)?$/.exec(String(location.search || ""));
+  return m ? Number(m[1]) : null;
+}
+
 function renderBoard(board, force) {
   if (S.dragging !== null) {
     S.pendingBoard = board;
@@ -387,7 +396,9 @@ function renderBoard(board, force) {
   for (const s of board.states) byState[s.key] = [];
   for (const c of board.cards) stateOf[c.number] = c.state;
   const unknown = [];
+  const only = epicFilter();
   for (const c of board.cards) {
+    if (only !== null && !(c.epic && c.epic.id === only)) continue;
     // the open blockers depend on other cards: kept on the card so a column
     // re-renders when only a blocker's state changed
     c.open_blockers = (Array.isArray(c.blocked_by) ? c.blocked_by : []).filter(function (b) {
@@ -695,13 +706,18 @@ function renderCard(c, repo) {
     id.appendChild(el("span", "active-dot"));
     id.firstChild.setAttribute("aria-hidden", "true");
   }
-  id.appendChild(document.createTextNode("#" + n));
+  id.appendChild(document.createTextNode(cardRef(n)));
   if (c.active) id.appendChild(el("span", "sr-only", "an agent is working on it now"));
   if (stuck) id.appendChild(el("span", "card-stuck-badge", "STUCK"));
   const attn = cardAttention(c);
   if (attn) id.appendChild(el("span", "card-attention-badge", "ATTENTION"));
   if (c.proposal_kind === "rewrite") id.appendChild(el("span", "card-proposal-badge", "Rewrite proposed"));
   if (c.proposal_kind === "close") id.appendChild(el("span", "card-proposal-badge", "Already built?"));
+  if (c.epic && Number.isInteger(c.epic.id)) {
+    const chip = el("span", "card-epic", "E" + c.epic.id);
+    if (c.epic.title) chip.title = c.epic.title;
+    id.appendChild(chip);
+  }
   if (c.acceptance_count > 0) id.appendChild(el("span", "card-acc", c.acceptance_count + " acceptance"));
   li.appendChild(id);
 
@@ -714,14 +730,14 @@ function renderCard(c, repo) {
   const open = (c.blocked && Array.isArray(c.open_blockers) ? c.open_blockers : []).filter(function (b) { return b !== stackedOn; });
   if (stackedOn !== null) {
     li.classList.add("stacked");
-    li.appendChild(el("div", "card-meta stacked-on", "stacked on #" + stackedOn));
+    li.appendChild(el("div", "card-meta stacked-on", "stacked on " + cardRef(stackedOn)));
     if (typeof c.stack_attention === "string" && c.stack_attention) {
       li.appendChild(el("div", "card-meta stack-attention", "landing needs attention: " + clean(c.stack_attention, 200)));
     }
   }
   if (open.length) {
     li.classList.add("blocked");
-    li.appendChild(el("div", "card-meta blocked-by", "blocked by " + open.map(function (b) { return "#" + b; }).join(", ")));
+    li.appendChild(el("div", "card-meta blocked-by", "blocked by " + open.map(function (b) { return cardRef(b); }).join(", ")));
   }
   const parts = [];
   const home = S.board && S.board.repo;
@@ -800,7 +816,7 @@ function renderCard(c, repo) {
     if (locked) { e.preventDefault(); return; }
     S.dragging = n;
     e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", "#" + n);
+    e.dataTransfer.setData("text/plain", cardRef(n));
     li.classList.add("dragging");
   });
   li.addEventListener("dragend", function () {
@@ -868,7 +884,7 @@ async function moveCard(n, state) {
       renderBoard(S.board, true);
     }
     const where = from ? " stayed in " + stateName(from) : " did not move";
-    showToast("#" + n + where + ": " + errorText(r), "error");
+    showToast(cardRef(n) + where + ": " + errorText(r), "error");
   }
   await fetchBoard(true);
   return r.ok;
@@ -928,6 +944,8 @@ async function openDrawer(n, opener) {
     acc: [],
     blk: [],
     pr: null,
+    epic: null,
+    epics: [],
     opener: opener || (prev ? prev.opener : document.activeElement),
     seq: prev ? prev.seq + 1 : 1,
     busy: false,
@@ -939,6 +957,7 @@ async function openDrawer(n, opener) {
   if (n === null) {
     renderDrawer(null);
     fillRepoPicker();
+    loadEpicPicker(d);
     history.replaceState(null, "", "/");
     $("dr-title").focus();
     return;
@@ -952,18 +971,19 @@ async function openDrawer(n, opener) {
   }
   renderDrawer(card);
   $("dr-title").focus();
+  loadEpicPicker(d);
   loadCardUsage(d);
   loadCardTranscripts(d);
 }
 
 const DRAWER_FIELDS = ["dr-title", "dr-state", "dr-body", "dr-label-input", "dr-acc-input", "dr-blk-input",
-  "dr-pr-edit", "dr-pr-clear", "dr-pr-input", "dr-pr-done", "dr-comment", "dr-comment-btn"];
+  "dr-epic-pick", "dr-pr-edit", "dr-pr-clear", "dr-pr-input", "dr-pr-done", "dr-comment", "dr-comment-btn"];
 
 // clearDrawer(n): empties every field, the comment box and the label input,
 // and disables them until renderDrawer fills them, so nothing typed or shown
 // for one card carries over to the next (or to a new card).
 function clearDrawer(n) {
-  $("dr-num").textContent = n === null ? "New card" : "#" + n;
+  $("dr-num").textContent = n === null ? "New card" : cardRef(n);
   $("dr-title").value = "";
   $("dr-body").value = "";
   $("dr-label-input").value = "";
@@ -974,6 +994,8 @@ function clearDrawer(n) {
   $("dr-state").replaceChildren();
   $("dr-repo").replaceChildren();
   $("dr-repo").hidden = true;
+  $("dr-epic").replaceChildren();
+  $("dr-epic-pick").replaceChildren();
   $("dr-preview").replaceChildren();
   $("dr-labels").replaceChildren();
   $("dr-acc").replaceChildren();
@@ -1005,7 +1027,7 @@ async function fetchCard(n) {
     r = { ok: false, status: 0, data: { error: "the board server did not answer" } };
   }
   if (!r.ok) {
-    showToast("Could not open #" + n + ": " + errorText(r), "error");
+    showToast("Could not open " + cardRef(n) + ": " + errorText(r), "error");
     return null;
   }
   return r.data;
@@ -1025,7 +1047,7 @@ function showDrawer() {
 function requestCloseDrawer() {
   const d = S.drawer;
   if (d && !d.busy && d.n !== null && isDirty() &&
-      !confirm("Discard your unsaved changes to #" + d.n + "?")) return;
+      !confirm("Discard your unsaved changes to " + cardRef(d.n) + "?")) return;
   closeDrawer();
 }
 
@@ -1061,7 +1083,7 @@ function renderDrawer(card) {
   const isNew = card === null;
   d.card = card;
   d.base = isNew
-    ? { title: "", body: "", labels: [], state: "backlog", acceptance: [], blocked_by: [], pr_url: null }
+    ? { title: "", body: "", labels: [], state: "backlog", acceptance: [], blocked_by: [], pr_url: null, epic: null }
     : {
         title: card.title || "",
         body: typeof card.body === "string" ? card.body : "",
@@ -1070,17 +1092,19 @@ function renderDrawer(card) {
         acceptance: (Array.isArray(card.acceptance) ? card.acceptance : []).slice(),
         blocked_by: (Array.isArray(card.blocked_by) ? card.blocked_by : []).slice(),
         pr_url: typeof card.pr_url === "string" && card.pr_url ? card.pr_url : null,
+        epic: card.epic && Number.isInteger(card.epic.id) ? card.epic.id : null,
       };
   d.labels = d.base.labels.slice();
   d.acc = d.base.acceptance.slice();
   d.blk = d.base.blocked_by.slice();
   d.pr = d.base.pr_url;
+  d.epic = d.base.epic;
   setDrawerFields(true);
 
   const drawer = $("drawer");
   drawer.classList.toggle("new", isNew);
-  drawer.setAttribute("aria-label", isNew ? "New card" : "Card #" + card.number);
-  $("dr-num").textContent = isNew ? "New card" : "#" + card.number;
+  drawer.setAttribute("aria-label", isNew ? "New card" : "Card " + cardRef(card.number));
+  $("dr-num").textContent = isNew ? "New card" : cardRef(card.number);
   $("dr-title").value = d.base.title;
   $("dr-body").value = d.base.body;
   fillStateSelect(d.base.state);
@@ -1096,6 +1120,7 @@ function renderDrawer(card) {
   renderDrawerMeta();
   renderHold(card);
   renderStack(card);
+  renderEpic(card);
   setAcceptError("");
   syncAccept();
   renderPremise();
@@ -1124,7 +1149,7 @@ function renderStack(card) {
   field.hidden = on === null;
   const link = $("dr-stack-link");
   const attn = $("dr-stack-attn");
-  link.textContent = on === null ? "" : "#" + on;
+  link.textContent = on === null ? "" : cardRef(on);
   link.dataset.n = on === null ? "" : String(on);
   const text = on !== null && typeof card.stack_attention === "string" && card.stack_attention
     ? "landing needs attention: " + card.stack_attention : "";
@@ -1133,7 +1158,58 @@ function renderStack(card) {
   // one plain-text summary for assistive tech and text readers of the whole field
   let sum = field.querySelector(".dr-stack-summary");
   if (!sum) { sum = el("span", "sr-only dr-stack-summary"); field.appendChild(sum); }
-  sum.textContent = on === null ? "" : "stacked on #" + on + (text ? " " + text : "");
+  sum.textContent = on === null ? "" : "stacked on " + cardRef(on) + (text ? " " + text : "");
+}
+
+// renderEpic(card | null): the card's epic as "E<id> <title>" linking to its page, and the picker.
+function renderEpic(card) {
+  const view = $("dr-epic");
+  view.replaceChildren();
+  const e = card && card.epic && Number.isInteger(card.epic.id) ? card.epic : null;
+  view.hidden = e === null;
+  if (e !== null) {
+    const a = el("a", "dr-epic-link", "E" + e.id + (e.title ? " " + e.title : ""));
+    a.setAttribute("href", "/epics/" + e.id);
+    view.appendChild(a);
+  }
+  fillEpicPicker();
+}
+
+// fillEpicPicker(): None plus every open epic, and the card's current epic even when it is not listed.
+function fillEpicPicker() {
+  const d = S.drawer;
+  const sel = $("dr-epic-pick");
+  if (!d) return;
+  const frag = document.createDocumentFragment();
+  const none = el("option", null, "None");
+  none.value = "";
+  frag.appendChild(none);
+  const seen = {};
+  const add = function (id, title) {
+    if (seen[id]) return;
+    seen[id] = true;
+    const opt = el("option", null, "E" + id + (title ? " " + title : ""));
+    opt.value = String(id);
+    frag.appendChild(opt);
+  };
+  const cur = d.card && d.card.epic && Number.isInteger(d.card.epic.id) ? d.card.epic : null;
+  (d.epics || []).forEach(function (e) { add(e.id, e.title); });
+  if (cur) add(cur.id, cur.title);
+  sel.replaceChildren(frag);
+  sel.value = d.epic === null ? "" : String(d.epic);
+}
+
+// loadEpicPicker(d): fetches the open epics for the picker; a failed fetch leaves the picker with None.
+async function loadEpicPicker(d) {
+  let r;
+  try {
+    r = await api("GET", "/api/epics");
+  } catch (e) {
+    return;
+  }
+  if (S.drawer !== d || !r.ok || !Array.isArray(r.data)) return;
+  d.epics = r.data.filter(function (e) { return e && Number.isInteger(e.id) && (!e.effective_state || e.effective_state === "open"); });
+  fillEpicPicker();
 }
 
 // fillRepoPicker(): the new-card Repo select, shown only when the board lists other repos.
@@ -1414,9 +1490,9 @@ function renderBlocks(card) {
     const c = boardCard(n);
     const done = !!c && c.state === "done";
     const li = el("li", "label blk-chip" + (done ? " done" : " open"));
-    li.appendChild(el("span", "blk-num", "#" + n));
+    li.appendChild(el("span", "blk-num", cardRef(n)));
     li.appendChild(el("span", "blk-title", c ? c.title || "(untitled)" : "not on this board"));
-    li.title = c ? "#" + n + " " + (c.title || "") + " · " + stateName(c.state) : "#" + n + " is not on this board";
+    li.title = c ? cardRef(n) + " " + (c.title || "") + " · " + stateName(c.state) : cardRef(n) + " is not on this board";
     frag.appendChild(li);
   });
   $("dr-blocks").replaceChildren(frag);
@@ -1432,12 +1508,12 @@ function renderBlockers() {
     const c = boardCard(n);
     const done = !!c && c.state === "done";
     const li = el("li", "label blk-chip" + (done ? " done" : " open"));
-    li.appendChild(el("span", "blk-num", "#" + n));
+    li.appendChild(el("span", "blk-num", cardRef(n)));
     li.appendChild(el("span", "blk-title", c ? c.title || "(untitled)" : "not on this board"));
-    li.title = c ? "#" + n + " " + (c.title || "") + " · " + stateName(c.state) : "#" + n + " is not on this board";
+    li.title = "depends on " + cardRef(n) + (c ? " · " + (c.title || "") + " · " + stateName(c.state) : " · not on this board");
     const x = el("button", "label-x", "×");
     x.type = "button";
-    x.setAttribute("aria-label", "Remove blocker #" + n);
+    x.setAttribute("aria-label", "Remove blocker " + cardRef(n));
     x.addEventListener("click", function () {
       d.blk.splice(i, 1);
       renderBlockers();
@@ -1455,7 +1531,7 @@ function renderBlockers() {
 }
 
 // addBlocker() -> false when the typed text is refused inline: it must be a
-// card number, `#12` or `12`, and not this card. Whether the card exists is
+// card number, `C12`, `#12` or `12`, and not this card. Whether the card exists is
 // the server's call, on Save.
 function addBlocker() {
   const d = S.drawer;
@@ -1465,9 +1541,9 @@ function addBlocker() {
     setFieldError("dr-blk-input", "dr-blk-err", "");
     return true;
   }
-  const m = /^#?\s*([1-9][0-9]*)$/.exec(raw);
+  const m = /^[#cC]?\s*([1-9][0-9]*)$/.exec(raw);
   if (!m) {
-    setFieldError("dr-blk-input", "dr-blk-err", "Type a card number, like #12. “" + raw + "” is not one.");
+    setFieldError("dr-blk-input", "dr-blk-err", "Type a card number, like C12. “" + raw + "” is not one.");
     return false;
   }
   const n = Number(m[1]);
@@ -1706,6 +1782,7 @@ function drawerEdits() {
     acceptance: accItems(d.acc),
     blocked_by: d.blk.slice(),
     pr_url: d.pr,
+    epic: d.epic,
   };
 }
 
@@ -1720,7 +1797,7 @@ function isDirty() {
   const e = drawerEdits();
   return e.title !== d.base.title || e.body !== d.base.body || e.state !== d.base.state ||
     !same(e.labels, d.base.labels) || !same(e.acceptance, d.base.acceptance) ||
-    !same(e.blocked_by, d.base.blocked_by) || e.pr_url !== d.base.pr_url;
+    !same(e.blocked_by, d.base.blocked_by) || e.pr_url !== d.base.pr_url || e.epic !== d.base.epic;
 }
 
 // updateDirty(): Save is the page's one filled button only while there is
@@ -1776,18 +1853,19 @@ async function saveDrawer() {
       acceptance: e.acceptance, blocked_by: e.blocked_by,
     };
     if (!$("dr-repo").hidden) payload.repo = $("dr-repo").value;
+    if (e.epic !== null) payload.epic = e.epic;
     const r = await writeApi("POST", "/api/cards", payload);
     if (S.drawer !== d) return;
     setDrawerBusy(false);
     fetchBoard(true);
     if (r.ok && Number.isInteger(r.data.number)) {
-      showToast("Created #" + r.data.number + ".");
+      showToast("Created " + cardRef(r.data.number) + ".");
       openDrawer(r.data.number);
       return;
     }
     const made = /^created card #(\d+) in (\S+?), but the move to (\S+) failed: ([\s\S]*)$/.exec(errorText(r));
     if (made) {
-      showToast("Created #" + made[1] + " in " + stateName(made[2]) + ". The move to " +
+      showToast("Created " + cardRef(made[1]) + " in " + stateName(made[2]) + ". The move to " +
         stateName(made[3]) + " was refused: " + made[4], "error");
       openDrawer(Number(made[1]));
       return;
@@ -1804,12 +1882,13 @@ async function saveDrawer() {
   if (!same(e.acceptance, d.base.acceptance)) patch.acceptance = e.acceptance;
   if (!same(e.blocked_by, d.base.blocked_by)) patch.blocked_by = e.blocked_by;
   if (e.pr_url !== d.base.pr_url) patch.pr_url = e.pr_url;
+  if (e.epic !== d.base.epic) patch.epic = e.epic;
   if (Object.keys(patch).length) {
     const r = await writeApi("PATCH", "/api/cards/" + n, patch);
     if (!r.ok) {
       if (S.drawer === d) setDrawerBusy(false);
       fetchBoard(true);
-      showToast("#" + n + " not saved: " + errorText(r), "error");
+      showToast(cardRef(n) + " not saved: " + errorText(r), "error");
       return;
     }
   }
@@ -1818,7 +1897,7 @@ async function saveDrawer() {
   if (e.state !== d.base.state && !drawerStateLocked()) {
     const r = await writeApi("POST", "/api/cards/" + n + "/move", { state: e.state });
     if (!r.ok) {
-      showToast("#" + n + " stayed in " + stateName(d.base.state) + ": " + errorText(r), "error");
+      showToast(cardRef(n) + " stayed in " + stateName(d.base.state) + ": " + errorText(r), "error");
     }
   }
   if (S.drawer !== d) {
@@ -1885,7 +1964,7 @@ function setAcceptError(msg) {
 async function acceptCard() {
   const d = S.drawer;
   if (!d || d.n === null || d.accepting) return;
-  if (!confirm("Accept #" + d.n + " and move it out of Blocked?")) return;
+  if (!confirm("Accept " + cardRef(d.n) + " and move it out of Blocked?")) return;
   d.accepting = true;
   setAcceptError("");
   syncAccept();
@@ -2043,6 +2122,13 @@ function bindDrawer() {
   $("dr-comment-btn").addEventListener("click", submitComment);
   $("dr-title").addEventListener("input", updateDirty);
   $("dr-state").addEventListener("change", updateDirty);
+  $("dr-epic-pick").addEventListener("change", function () {
+    const d = S.drawer;
+    if (!d) return;
+    const v = $("dr-epic-pick").value;
+    d.epic = v === "" ? null : Number(v);
+    updateDirty();
+  });
   $("dr-body").addEventListener("input", function () {
     renderBodyPreview();
     updateDirty();
@@ -2313,7 +2399,7 @@ function cardDeps(card, cards) {
   const titleOf = function (c) { return c.title || c.key; };
   for (const d of Array.isArray(card.depends_on) ? card.depends_on : []) {
     if (typeof d !== "string" || d === card.key) continue;
-    add(byKey[d] ? titleOf(byKey[d]) : d);
+    add(byKey[d] ? titleOf(byKey[d]) : d.replace(/#([0-9]+)$/, "C$1"));
   }
   const consumes = Array.isArray(card.consumes) ? card.consumes : [];
   for (const other of cards) {
@@ -2447,7 +2533,7 @@ async function createImport(id) {
   const r = await writeApi("POST", "/api/import/" + encodeURIComponent(id) + "/create", { embed_docs: $("imp-embed").checked, status: $("imp-status-select").value });
   if (S.imp !== imp) return;
   const created = Array.isArray(r.data.created) ? r.data.created.filter(Number.isInteger) : [];
-  const nums = created.map(function (n) { return "#" + n; }).join(", ");
+  const nums = created.map(cardRef).join(", ");
   if (r.ok && created.length) {
     closePlanner();
     closeImport();
@@ -3557,6 +3643,356 @@ async function loadCardTranscripts(d) {
   $("dr-transcripts").replaceChildren(frag);
 }
 
+// --- epics -------------------------------------------------------------------
+
+// The epics list (/epics) and the epic page (/epics/<id>) fill #epics-view and hide the board.
+// Every string from an epic is set as text, never as HTML.
+const EPIC_PROGRESS = ["done", "in_flight", "ready", "blocked", "waiting", "dropped"];
+const EPIC_PROGRESS_NAME = { done: "done", in_flight: "in flight", ready: "ready", blocked: "blocked", waiting: "waiting", dropped: "dropped" };
+S.epicsAll = false;
+S.epicsSeq = 0; // the newest epics request; an older reply is dropped
+
+function epicLink(href, text, cls) {
+  const a = el("a", cls, text);
+  a.setAttribute("href", href);
+  return a;
+}
+
+function epicButton(label, cls, onclick) {
+  const b = el("button", "btn" + (cls ? " " + cls : ""), label);
+  b.setAttribute("type", "button");
+  b.addEventListener("click", onclick);
+  return b;
+}
+
+// epicBar(progress): one segment per non-zero progress state, sized by its count, and a legend
+// with the count of each; an epic with no cards gets an empty bar.
+function epicBar(progress) {
+  const wrap = el("div", "epic-progress");
+  const bar = el("div", "epic-bar");
+  const legend = el("div", "epic-legend");
+  let total = 0;
+  EPIC_PROGRESS.forEach(function (k) { total += (progress && progress[k]) || 0; });
+  if (!total) bar.classList.add("epic-bar-empty");
+  EPIC_PROGRESS.forEach(function (k) {
+    const n = (progress && progress[k]) || 0;
+    if (!n) return;
+    const seg = el("span", "epic-seg epic-seg-" + k);
+    seg.dataset.state = k;
+    seg.dataset.count = String(n);
+    seg.style.width = (100 * n / total) + "%";
+    seg.setAttribute("title", n + " " + EPIC_PROGRESS_NAME[k]);
+    bar.appendChild(seg);
+    const item = el("span", "epic-count");
+    item.appendChild(el("i", "epic-seg-" + k));
+    item.appendChild(document.createTextNode(n + " " + EPIC_PROGRESS_NAME[k]));
+    legend.appendChild(item);
+  });
+  wrap.appendChild(bar);
+  wrap.appendChild(total ? legend : el("div", "epic-legend", "No cards yet"));
+  return wrap;
+}
+
+function epicView() {
+  const v = $("epics-view");
+  v.hidden = false;
+  $("board").hidden = true;
+  return v;
+}
+
+function epicError(v, r) {
+  v.replaceChildren(el("p", "epic-error", errorText(r)), epicLink("/epics", "Back to the epics"));
+}
+
+async function showEpicsFromUrl() {
+  const m = /^\/epics(?:\/(\d+))?$/.exec(location.pathname);
+  if (!m) return;
+  const seq = ++S.epicsSeq;
+  epicView();
+  if (m[1]) await showEpicPage(Number(m[1]), seq);
+  else await showEpicList(seq);
+}
+
+async function showEpicList(seq) {
+  const v = epicView();
+  let r;
+  try {
+    r = await api("GET", "/api/epics" + (S.epicsAll ? "?all=1" : ""));
+  } catch (e) {
+    r = { ok: false, status: 0, data: { error: "the board server did not answer" } };
+  }
+  if (seq !== S.epicsSeq) return;
+  if (!r.ok) return epicError(v, r);
+  const rows = Array.isArray(r.data) ? r.data : [];
+  const head = el("div", "epic-head");
+  head.appendChild(el("h2", "epic-heading", "Epics"));
+  head.appendChild(epicButton("New epic", "primary", function () { form.hidden = !form.hidden; }));
+  const form = epicNewForm();
+  const list = el("div", "epic-list");
+  rows.forEach(function (e) {
+    const row = el("div", "epic-row epic-" + e.effective_state);
+    row.appendChild(el("span", "epic-id", "E" + e.id));
+    const main = el("div", "epic-main");
+    main.appendChild(epicLink("/epics/" + e.id, e.title, "epic-title"));
+    if (e.effective_state && e.effective_state !== "open") main.appendChild(el("span", "epic-chip", e.effective_state));
+    if (e.attention) main.appendChild(el("span", "epic-flag", "needs attention · " + e.attention));
+    row.appendChild(main);
+    row.appendChild(epicBar(e.progress));
+    list.appendChild(row);
+  });
+  if (!rows.length) list.appendChild(el("p", "epic-empty", "No epics yet"));
+  const toggle = epicButton((S.epicsAll ? "▾ Hide" : "▸ Show") + " complete and closed epics", "epic-toggle", function () {
+    S.epicsAll = !S.epicsAll;
+    showEpicsFromUrl();
+  });
+  v.replaceChildren(head, form, list, toggle);
+}
+
+function epicNewForm() {
+  const form = el("div", "epic-form");
+  form.hidden = true;
+  const title = el("input", "epic-input");
+  title.setAttribute("aria-label", "Title");
+  title.setAttribute("placeholder", "Title");
+  const intent = el("textarea", "epic-input epic-textarea");
+  intent.setAttribute("aria-label", "Intent");
+  intent.setAttribute("placeholder", "What the change is for");
+  const actions = el("div", "epic-actions");
+  actions.appendChild(epicButton("Cancel", "", function () { form.hidden = true; }));
+  actions.appendChild(epicButton("Create epic", "primary", async function () {
+    if (!title.value.trim()) { showToast("Give the epic a title.", "error"); return; }
+    const r = await writeApi("POST", "/api/epics", { title: title.value, intent: intent.value });
+    if (!r.ok) { showToast(errorText(r), "error"); return; }
+    location.href = "/epics/" + r.data.id;
+  }));
+  [title, intent, actions].forEach(function (n) { form.appendChild(n); });
+  return form;
+}
+
+function epicDate(at) {
+  return typeof at === "string" ? at.slice(0, 10) : "";
+}
+
+async function showEpicPage(id, seq) {
+  const v = epicView();
+  let r;
+  try {
+    r = await api("GET", "/api/epics/" + id);
+  } catch (e) {
+    r = { ok: false, status: 0, data: { error: "the board server did not answer" } };
+  }
+  if (seq !== S.epicsSeq) return;
+  if (!r.ok) return epicError(v, r);
+  const e = r.data;
+  const reload = function () { return showEpicsFromUrl(); };
+  const kids = Array.isArray(e.children) ? e.children : [];
+
+  const head = el("div", "epic-head");
+  const titleBox = el("div", "epic-titlebox");
+  titleBox.appendChild(el("div", "epic-id", "E" + e.id));
+  titleBox.appendChild(el("h2", "epic-heading", e.title));
+  titleBox.appendChild(el("span", "epic-chip epic-state", e.effective_state));
+  head.appendChild(titleBox);
+  const closed = e.state === "closed";
+  head.appendChild(epicButton(closed ? "Reopen epic" : "Close epic", "", async function () {
+    const res = await writeApi("PATCH", "/api/epics/" + e.id, { state: closed ? "open" : "closed" });
+    if (!res.ok) { showToast(errorText(res), "error"); return; }
+    reload();
+  }));
+
+  const bar = epicBar(e.progress);
+  bar.classList.add("epic-page-bar");
+
+  const attention = el("div", "epic-attention");
+  (e.attention || []).forEach(function (a, i) {
+    const row = el("div", "epic-attn");
+    const text = el("span", "epic-attn-text");
+    text.appendChild(el("b", null, "Needs attention: "));
+    text.appendChild(document.createTextNode(String(a.reason || "")));
+    if (a.card) {
+      text.appendChild(document.createTextNode(" · "));
+      text.appendChild(epicLink("/cards/" + a.card, "C" + a.card));
+    }
+    if (a.at) text.appendChild(document.createTextNode(" · " + epicDate(a.at)));
+    row.appendChild(text);
+    row.appendChild(epicButton("Clear", "", async function () {
+      const res = await writeApi("POST", "/api/epics/" + e.id + "/attention/" + i + "/clear", {});
+      if (!res.ok) { showToast(errorText(res), "error"); return; }
+      reload();
+    }));
+    attention.appendChild(row);
+  });
+
+  const cols = el("div", "epic-cols");
+  const left = el("div", "epic-left");
+  const right = el("div", "epic-right");
+  left.appendChild(epicChildren(kids, e.id));
+  left.appendChild(epicLog(e, kids));
+  right.appendChild(epicIntent(e, reload));
+  right.appendChild(epicDesign(e));
+  cols.appendChild(left);
+  cols.appendChild(right);
+
+  v.replaceChildren(epicLink("/epics", "← Epics", "epic-back"), head, bar, attention, cols);
+}
+
+function epicChildren(kids, epicId) {
+  const box = el("section", "epic-box");
+  box.appendChild(el("h3", "epic-box-title", "Cards"));
+  if (epicId !== undefined && kids.length) box.appendChild(epicLink("/?epic=" + epicId, "Show these cards on the board", "epic-board-link"));
+  if (!kids.length) {
+    box.appendChild(el("p", "epic-empty", "No cards yet"));
+    return box;
+  }
+  const table = el("table", "epic-table");
+  const hr = el("tr");
+  ["Card", "Title", "State", "Progress", "Pull request", "Depends on", "Stacked on"].forEach(function (h) { hr.appendChild(el("th", null, h)); });
+  table.appendChild(hr);
+  kids.forEach(function (k) {
+    const tr = el("tr", "epic-child");
+    const num = el("td");
+    num.appendChild(epicLink(k.url || "/cards/" + k.number, "C" + k.number));
+    tr.appendChild(num);
+    tr.appendChild(el("td", null, k.title));
+    tr.appendChild(el("td", null, stateName(k.state)));
+    tr.appendChild(el("td", null, EPIC_PROGRESS_NAME[k.progress] || k.progress));
+    const pr = el("td");
+    if (k.pr_url) {
+      const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(k.pr_url);
+      // a child of another repository names it: owner/name#n
+      const label = m ? (k.repo ? m[1] : "") + "#" + m[2] : "pull request";
+      pr.appendChild(epicLink(k.pr_url, label));
+    } else pr.appendChild(el("span", "epic-none", "none"));
+    tr.appendChild(pr);
+    const dep = el("td");
+    const blockers = Array.isArray(k.blocked_by) ? k.blocked_by : [];
+    if (blockers.length) blockers.forEach(function (b, i) {
+      if (i) dep.appendChild(document.createTextNode(", "));
+      dep.appendChild(epicLink("/cards/" + b, "C" + b));
+    }); else dep.appendChild(el("span", "epic-none", "none"));
+    tr.appendChild(dep);
+    const st = el("td");
+    if (k.stacked_on) st.appendChild(epicLink("/cards/" + k.stacked_on, "C" + k.stacked_on, "epic-chip epic-stack"));
+    else st.appendChild(el("span", "epic-none", "none"));
+    tr.appendChild(st);
+    table.appendChild(tr);
+  });
+  box.appendChild(table);
+  return box;
+}
+
+// epicLog(e, kids): the as-built log, newest first. An unrecorded entry says "not recorded"; a
+// skipped one says why.
+function epicLog(e, kids) {
+  const box = el("section", "epic-box");
+  box.appendChild(el("h3", "epic-box-title", "As built"));
+  const log = (Array.isArray(e.log) ? e.log : []).slice().sort(function (a, b) {
+    return String(b.at || "") < String(a.at || "") ? -1 : String(b.at || "") > String(a.at || "") ? 1 : 0;
+  });
+  if (!log.length) box.appendChild(el("p", "epic-empty", "Nothing recorded yet"));
+  log.forEach(function (g) {
+    const entry = el("div", "epic-log-entry");
+    const meta = el("div", "epic-log-meta");
+    meta.appendChild(epicLink("/cards/" + g.card, "C" + g.card));
+    const kid = kids.filter(function (k) { return k.number === g.card; })[0];
+    if (g.pr) {
+      meta.appendChild(document.createTextNode(" · "));
+      meta.appendChild(kid && kid.pr_url ? epicLink(kid.pr_url, "#" + g.pr) : el("span", null, "#" + g.pr));
+    }
+    if (g.at) meta.appendChild(document.createTextNode(" · " + epicDate(g.at)));
+    entry.appendChild(meta);
+    if (g.unrecorded) {
+      entry.classList.add("epic-log-unrecorded");
+      entry.appendChild(el("span", "epic-chip epic-attn-chip", "not recorded"));
+    } else if (typeof g.skipped === "string") {
+      entry.classList.add("epic-log-skipped");
+      entry.appendChild(el("span", "epic-chip", "skipped"));
+      entry.appendChild(el("p", "epic-muted", g.skipped));
+    } else {
+      entry.appendChild(el("p", "epic-built", g.built));
+      [["Decisions", g.decisions], ["Departures", g.departures]].forEach(function (pair) {
+        if (!Array.isArray(pair[1]) || !pair[1].length) return;
+        entry.appendChild(el("div", "epic-log-label", pair[0]));
+        const ul = el("ul", "epic-log-list");
+        pair[1].forEach(function (t) { ul.appendChild(el("li", null, t)); });
+        entry.appendChild(ul);
+      });
+    }
+    box.appendChild(entry);
+  });
+  return box;
+}
+
+function epicIntent(e, reload) {
+  const box = el("section", "epic-box epic-intent");
+  const head = el("div", "epic-box-head");
+  head.appendChild(el("h3", "epic-box-title", "Intent"));
+  const text = el("p", "epic-intent-text", e.intent || "");
+  const edit = el("div", "epic-form");
+  edit.hidden = true;
+  const area = el("textarea", "epic-input epic-textarea");
+  area.setAttribute("aria-label", "Intent");
+  area.value = e.intent || "";
+  const actions = el("div", "epic-actions");
+  actions.appendChild(epicButton("Cancel", "", function () { edit.hidden = true; text.hidden = false; }));
+  actions.appendChild(epicButton("Save", "primary", async function () {
+    const res = await writeApi("PATCH", "/api/epics/" + e.id, { intent: area.value });
+    if (!res.ok) { showToast(errorText(res), "error"); return; }
+    reload();
+  }));
+  edit.appendChild(area);
+  edit.appendChild(actions);
+  head.appendChild(epicButton("Edit", "epic-edit", function () { edit.hidden = false; text.hidden = true; }));
+  box.appendChild(head);
+  box.appendChild(text);
+  box.appendChild(edit);
+  return box;
+}
+
+function epicDesign(e) {
+  const box = el("section", "epic-box epic-design-box");
+  const head = el("div", "epic-box-head");
+  head.appendChild(el("h3", "epic-box-title", "Design"));
+  const rev = el("span", "epic-rev", "revision " + e.design_rev);
+  head.appendChild(rev);
+  const body = el("div", "epic-design");
+  const show = function (text, label) {
+    rev.textContent = label;
+    body.replaceChildren(md(text));
+  };
+  if (e.design_rev > 1) {
+    const menu = el("select", "epic-rev-menu");
+    menu.setAttribute("aria-label", "Earlier revisions");
+    const cur = el("option", null, "revision " + e.design_rev + " (current)");
+    cur.value = "";
+    menu.appendChild(cur);
+    for (let n = e.design_rev - 1; n >= 1; n--) {
+      const o = el("option", null, "revision " + n);
+      o.value = String(n);
+      menu.appendChild(o);
+    }
+    menu.addEventListener("change", async function () {
+      if (!menu.value) { show(e.design, "revision " + e.design_rev); return; }
+      let text;
+      try {
+        const res = await fetch("/api/epics/" + e.id + "/revisions/" + menu.value);
+        if (!res.ok) throw new Error("revision " + menu.value + " is not available");
+        text = await res.text();
+      } catch (err) {
+        showToast(String(err.message || err), "error");
+        return;
+      }
+      show(text, "revision " + menu.value);
+    });
+    head.appendChild(menu);
+  }
+  box.appendChild(head);
+  if (e.design) body.appendChild(md(e.design));
+  else body.appendChild(el("p", "epic-empty", "No design yet"));
+  box.appendChild(body);
+  return box;
+}
+
 // --- start -------------------------------------------------------------------
 
 function init() {
@@ -3573,6 +4009,7 @@ function init() {
   bindImport();
   bindPlanner();
   fetchBoard().then(drawerFromUrl);
+  showEpicsFromUrl();
   detectSupervisor();
 }
 

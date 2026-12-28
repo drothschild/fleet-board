@@ -280,6 +280,23 @@ class CliUsage(unittest.TestCase):
         self.assertEqual(seen, [{'command': 'usage'}])
         self.assertEqual(json.loads(out)['run']['total'], 2)
 
+    def test_usage_reads_the_planner_key_of_an_older_running_supervisor_as_architect(self):
+        zero = usage.totals([])
+
+        def transport(request):
+            return {'run': zero, 'all_time': zero, 'planner': dict(zero, input=7, total=7), 'columns': {}, 'skipped': 0}
+
+        rc, out, err = self.run_cli('usage', transport=transport)
+        self.assertEqual(rc, 0, err)
+        found = [l for l in out.splitlines() if l.startswith('architect: ')]
+        self.assertEqual(len(found), 1, out)
+        self.assertIn('7 tokens', found[0])
+        rc, out, err = self.run_cli('usage', '--json', transport=transport)
+        self.assertEqual(rc, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data['architect']['total'], 7)
+        self.assertNotIn('planner', data)
+
     def test_usage_rejects_a_bad_card(self):
         rc, _, err = self.run_cli('usage', '--card', 'x')
         self.assertEqual(rc, 2)

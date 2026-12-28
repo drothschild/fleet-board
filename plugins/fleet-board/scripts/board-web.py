@@ -1277,6 +1277,23 @@ def card_proposal(card: dict):
     return None
 
 
+def card_epic(dir: Path, card: dict):
+    """The card's epic as {id, title}, or None for a card with no epic. An epic whose folder cannot
+    be read gives title None, so the card still shows the id it names."""
+    e = card.get("epic")
+    if not is_int(e) or isinstance(e, bool) or e <= 0:
+        return None
+    title = None
+    try:
+        with open(Path(dir) / "epics" / str(e) / "epic.json", encoding="utf-8") as f:
+            t = json.load(f).get("title")
+        if isinstance(t, str):
+            title = t
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"id": e, "title": title}
+
+
 def card_summary(cfg: dict, dir: Path, card: dict, owned: set, state_of: dict, known_states=None, status=None) -> dict:
     """state_of: number -> state for every card read in this request, so
     `blocked` (any blocker missing or not done) costs no extra read."""
@@ -1302,6 +1319,7 @@ def card_summary(cfg: dict, dir: Path, card: dict, owned: set, state_of: dict, k
         "reviewers": card_reviewers(cfg, card, note),
         "repo": card_repo(cfg, card) or None,
         "proposal_kind": (card_proposal(card) or {}).get("kind"),
+        "epic": card_epic(dir, card),
     }
 
 
@@ -1325,6 +1343,7 @@ def card_detail(cfg: dict, dir: Path, n: int) -> dict:
     out["proposal"] = card_proposal(card)
     out["premise"] = card.get("premise") if isinstance(card.get("premise"), dict) else None
     out["stacked_on"], out["stack_attention"] = card_stack(note)
+    out["epic"] = card_epic(dir, card)
     return out
 
 
@@ -1538,9 +1557,12 @@ def create_card(params, body):
                   if isinstance(r, dict) and isinstance(r.get("repo"), str)]
         if repo != board_cfg.get("repo") and repo not in listed:
             raise ApiError(400, "unknown repo: %s" % repo)
+    epic = require_epic(body)
     paths = [temp_text(text)]
     try:
         argv = ["bash", script("board-create.sh"), title, paths[0]]
+        if epic is not None:
+            argv += ["--epic", str(epic)]
         if repo is not None and repo != (cfg.get("board") or {}).get("repo"):
             argv += ["--repo", repo]
         for label in labels:
@@ -1562,6 +1584,16 @@ def create_card(params, body):
             raise ApiError(409, "created card #%s in backlog, but the move to %s failed: %s"
                            % (created["number"], state, exc.msg))
     return 200, created
+
+
+def require_epic(body: dict):
+    """None when absent or null, else a positive epic id."""
+    v = body.get("epic")
+    if v is None:
+        return None
+    if not is_int(v) or isinstance(v, bool) or v <= 0:
+        raise ApiError(400, "epic must be an epic id or null")
+    return v
 
 
 def require_acceptance(body: dict):
@@ -1616,6 +1648,7 @@ def edit_card(params, body):
     acceptance = require_acceptance(body)
     blocked_by = require_blocked_by(dir, n, body, card_blocked_by(card))
     pr_url = require_pr_url(cfg, card, body)
+    epic = require_epic(body)
     paths = []
     try:
         args = ["bash", script("adapters/local/edit.sh"), str(n)]
@@ -1630,6 +1663,8 @@ def edit_card(params, body):
             args += ["--blocked-by-json", json.dumps(blocked_by)]
         if pr_url is not None:
             args += ["--pr-url", pr_url]
+        if "epic" in body:  # null clears it
+            args += ["--epic", "" if epic is None else str(epic)]
         board_write(args)
     finally:
         for path in paths:
@@ -2222,6 +2257,115 @@ def cancel_import_session(params, body):
     return 200, cancel_import(params["id"])
 
 
+# --- epics --------------------------------------------------------------------
+
+def epic_run(*args):
+    """Runs the epic contract script; (rc, stdout, stderr)."""
+    return run_script(APP["root"], ["bash", script("epic.sh")] + list(args))
+
+
+def epic_fail(id, rc, err):
+    """The ApiError for a failed epic script call on epic <id>."""
+    if rc == 3:
+        return ApiError(404, "no such epic: E%s" % id)
+    return ApiError(409, err.rstrip("\n") or "the epic script exited %d" % rc)
+
+
+def epic_read(id: str) -> dict:
+    rc, out, err = epic_run("read", id)
+    if rc != 0:
+        raise epic_fail(id, rc, err)
+    try:
+        return json.loads(out)
+    except ValueError:
+        raise ApiError(500, "cannot read epic E%s" % id)
+
+
+def get_epics(params, body):
+    all_ = (params.get("query") or {}).get("all") == ["1"]
+    rc, out, err = epic_run("list", *(["--all"] if all_ else []))
+    if rc != 0:
+        raise ApiError(500, err.rstrip("\n") or "cannot list the epics")
+    return 200, json.loads(out)
+
+
+def get_epic(params, body):
+    epic = epic_read(params["id"])
+    cfg, dir = ctx()
+    for child in epic.get("children") or []:
+        n = child.get("number")
+        child["url"] = "/cards/%s" % n
+        try:
+            card = read_card(dir, n)
+        except ApiError:
+            child["stacked_on"] = None
+            continue
+        note = parse_note(card)
+        child["pr_url"] = card_pr_url(cfg, card, note)
+        child["stacked_on"] = card_stack(note)[0]
+    return 200, epic
+
+
+def create_epic(params, body):
+    title = require_str(body, "title")
+    intent = body.get("intent", "")
+    if not isinstance(intent, str):
+        raise ApiError(400, "intent must be a string")
+    paths = [temp_text(title), temp_text(intent)]
+    try:
+        rc, out, err = epic_run("create", "--title-file", paths[0], "--intent-file", paths[1])
+    finally:
+        for path in paths:
+            os.unlink(path)
+    if rc != 0:
+        raise ApiError(409, err.rstrip("\n") or "cannot create the epic")
+    return 200, json.loads(out)
+
+
+def edit_epic(params, body):
+    id = params["id"]
+    intent, state = body.get("intent"), body.get("state")
+    if intent is None and state is None:
+        raise ApiError(400, "intent or state is required")
+    if intent is not None and not isinstance(intent, str):
+        raise ApiError(400, "intent must be a string")
+    if state is not None and state not in ("open", "closed"):
+        raise ApiError(400, "state must be open or closed")
+    epic_read(id)  # 404 before anything is written
+    if intent is not None:
+        path = temp_text(intent)
+        try:
+            rc, out, err = epic_run("set-intent", id, path)
+        finally:
+            os.unlink(path)
+        if rc != 0:
+            raise epic_fail(id, rc, err)
+    if state is not None:
+        rc, out, err = epic_run("set-state", id, state)
+        if rc != 0:
+            raise epic_fail(id, rc, err)
+    return 200, epic_read(id)
+
+
+def clear_epic_attention(params, body):
+    id = params["id"]
+    rc, out, err = epic_run("clear-attention", id, params["index"])
+    if rc != 0:
+        raise epic_fail(id, rc, err)
+    return 200, epic_read(id)
+
+
+def get_epic_revision(params, body):
+    cfg, dir = ctx()
+    path = dir / "epics" / params["id"] / "revisions" / ("%s.md" % params["rev"])
+    try:
+        return 200, PlainText(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        raise ApiError(404, "no revision %s of epic E%s" % (params["rev"], params["id"]))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ApiError(500, "cannot read revision: %s" % exc)
+
+
 # --- handler and route dispatch -----------------------------------------------
 
 # (method, path regex, controller); the n group becomes an int, id stays a string.
@@ -2237,6 +2381,12 @@ ROUTES = [
     ("POST", r"/api/cards/(?P<n>\d+)/premise/reject", premise_card("reject")),
     ("POST", r"/api/cards/(?P<n>\d+)/comments", comment_card),
     ("POST", r"/api/cards/(?P<n>\d+)/terminal", open_terminal),
+    ("GET", r"/api/epics", get_epics),
+    ("POST", r"/api/epics", create_epic),
+    ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)", get_epic),
+    ("PATCH", r"/api/epics/(?P<id>[1-9][0-9]*)", edit_epic),
+    ("POST", r"/api/epics/(?P<id>[1-9][0-9]*)/attention/(?P<index>[0-9]+)/clear", clear_epic_attention),
+    ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)/revisions/(?P<rev>[0-9]+)", get_epic_revision),
     ("GET", r"/api/supervisor", get_supervisor),
     ("GET", r"/api/usage", get_usage),
     ("GET", r"/api/stuck", get_stuck),
@@ -2254,7 +2404,7 @@ ROUTES = [
     ("POST", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/cancel", cancel_import_session),
     ("PATCH", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/cards/(?P<key>[A-Za-z0-9][A-Za-z0-9._-]*)", edit_import_card_route),
 ]
-PAGE_ROUTES = [r"/", r"/cards/\d+"]
+PAGE_ROUTES = [r"/", r"/cards/\d+", r"/epics", r"/epics/\d+"]
 
 
 def match_route(method: str, path: str):

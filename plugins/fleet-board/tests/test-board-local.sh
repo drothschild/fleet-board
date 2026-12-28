@@ -693,6 +693,19 @@ assert_exit "note pr on a card of another repo exit 0" 0
 assert_card_json 1 '.pr_url' 'https://github.com/acme/other/pull/7'
 assert_card_json 1 '.pr_url_source' note
 
+echo "Test: a hand move out of Blocked clears blocked_from in the note"
+setup_case; seed_card 1 blocked 'Stale blocked_from' 'body'
+jq '.acceptance = ["a testable item"]' "$REPO/.fleet-board/cards/1.json" > "$REPO/c1.tmp" && mv "$REPO/c1.tmp" "$REPO/.fleet-board/cards/1.json"
+npr="$(mktemp)"; CLEANUP_DIRS+=("$npr")
+printf '```json\n{"round":1,"blocked_from":"in_review"}\n```\n' > "$npr"
+run_check_in "$REPO" "$SCRIPTS/board-note.sh" 1 "$npr"
+run_check_in "$REPO" bash "$SCRIPTS/note.sh" get 1
+assert_json "the note holds blocked_from in_review before the move" '.blocked_from' 'in_review'
+run_check_in "$REPO" "$SCRIPTS/board-move.sh" 1 ready
+assert_exit "a hand move from blocked to ready exits 0" 0
+run_check_in "$REPO" bash "$SCRIPTS/note.sh" get 1
+assert_json "a card moved from blocked to ready by move.sh has blocked_from null in its note" '.blocked_from|tostring' 'null'
+
 # --- atomic write ---
 atomic_write_case
 
