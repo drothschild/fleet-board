@@ -462,10 +462,10 @@ def draft_planner(id: str) -> str:
             raise ApiError(409, "conversation %s is still replying" % id)
     if not any(t.get("role") == "user" and str(t.get("text", "")).strip() for t in turns if isinstance(t, dict)):
         raise ApiError(409, "conversation %s has no user turns to draft from" % id)
-    parts = ["# Plan drafted from the planner conversation\n"]
+    parts = ["# Plan drafted from the Architect conversation\n"]
     for t in turns:
         if isinstance(t, dict) and t.get("role") in ("user", "assistant"):
-            parts.append("## %s\n\n%s\n" % ("User" if t["role"] == "user" else "Planner", t.get("text", "")))
+            parts.append("## %s\n\n%s\n" % ("User" if t["role"] == "user" else "Architect", t.get("text", "")))
     return start_import("\n".join(parts), "backlog")
 
 
@@ -787,7 +787,7 @@ PLANNER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 def planner_dir(id: str) -> Path:
     cfg, _ = ctx()
-    path = state_dir(APP["root"], cfg) / "planner" / id
+    path = state_dir(APP["root"], cfg) / "architect" / id
     if not PLANNER_ID_RE.match(id) or not path.is_dir():
         raise ApiError(404, "conversation %s not found" % id)
     return path
@@ -800,9 +800,9 @@ def read_turns(pdir: Path) -> list:
 
 def start_planner() -> str:
     cfg, _ = ctx()
-    id = os.environ.get("FLEET_BOARD_TEST_PLANNER_ID") or (
+    id = os.environ.get("FLEET_BOARD_TEST_ARCHITECT_ID") or os.environ.get("FLEET_BOARD_TEST_PLANNER_ID") or (
         "%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), secrets.token_hex(2)))
-    pdir = state_dir(APP["root"], cfg) / "planner" / id
+    pdir = state_dir(APP["root"], cfg) / "architect" / id
     with _PLANNER_LOCK:
         if pdir.exists():
             raise ApiError(409, "conversation %s already exists" % id)
@@ -2420,10 +2420,10 @@ ROUTES = [
     ("GET", r"/api/cards/(?P<n>\d+)/transcripts", get_transcripts),
     ("GET", r"/api/cards/(?P<n>\d+)/transcripts/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_transcript),
     ("POST", r"/api/supervisor/(?P<action>start|pause|resume|stop)", supervisor_command),
-    ("POST", r"/api/planner", post_planner),
-    ("POST", r"/api/planner/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/messages", post_planner_message),
-    ("POST", r"/api/planner/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/draft", post_planner_draft),
-    ("GET", r"/api/planner/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_planner),
+    ("POST", r"/api/architect", post_planner),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/messages", post_planner_message),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/draft", post_planner_draft),
+    ("GET", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_planner),
     ("POST", r"/api/import", post_import),
     ("GET", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_import),
     ("POST", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/create", create_import_cards),

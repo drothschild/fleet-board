@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Plain-bash tests for POST /api/planner/<id>/draft on board-web.py: the planner
+# Plain-bash tests for POST /api/architect/<id>/draft on board-web.py: the planner
 # conversation becomes plan.md in an import directory and the existing import-plan
 # --preview session runs. Needs python3, curl, jq.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-draft.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-draft.sh
 
 set -uo pipefail
 
@@ -77,7 +77,7 @@ HOLD="$TMP/hold"
 IMPORT_LOG="$TMP/import.log"
 : > "$IMPORT_LOG"
 export FLEET_BOARD_CLAUDE="$FAKE_CLAUDE" FIXTURE HOLD IMPORT_LOG
-export FLEET_BOARD_TEST_PLANNER_ID=conv1
+export FLEET_BOARD_TEST_ARCHITECT_ID=conv1
 export FLEET_BOARD_TEST_IMPORT_ID=imp1
 
 REPO="$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXX")"
@@ -117,7 +117,7 @@ assert_body() {
 }
 wait_idle() {
   for _ in $(seq 1 80); do
-    api GET "/api/planner/$1"
+    api GET "/api/architect/$1"
     [ "$(jq -r .running "$BODY_FILE" 2>/dev/null)" = false ] && return 0
     sleep 0.1
   done
@@ -126,25 +126,26 @@ wait_idle() {
 IDIR="$TMP/logs/web/acme-toy/imports/imp1"
 
 echo "Case: drafting a conversation with no user turns returns 409"
-api POST /api/planner '{}'
+api POST /api/architect '{}'
 assert_code 200 "conversation started"
-api POST /api/planner/conv1/draft '{}'
+api POST /api/architect/conv1/draft '{}'
 assert_code 409 "draft of an empty conversation refused"
 if [ ! -e "$IDIR" ]; then pass "empty draft creates no import directory"; else fail "empty draft creates no import directory" "found $IDIR"; fi
 
 echo "Case: drafting an unknown conversation returns 404"
-api POST /api/planner/nope/draft '{}'
+api POST /api/architect/nope/draft '{}'
 assert_code 404 "draft of unknown conversation"
 
 echo "Case: POST draft returns an import_id and writes plan.md from the conversation"
-api POST /api/planner/conv1/messages '{"text":"please build the A and B endpoints"}'
+api POST /api/architect/conv1/messages '{"text":"please build the A and B endpoints"}'
 assert_code 200 "message accepted"
 wait_idle conv1
 touch "$HOLD"
-api POST /api/planner/conv1/draft '{}'
+api POST /api/architect/conv1/draft '{}'
 assert_code 200 "draft accepted"
 assert_body "response carries the import id" '.import_id' 'imp1'
 if grep -q 'please build the A and B endpoints' "$IDIR/plan.md" 2>/dev/null; then pass "plan.md holds the user turn"; else fail "plan.md holds the user turn" "$(cat "$IDIR/plan.md" 2>/dev/null)"; fi
+if grep -q '^## Architect$' "$IDIR/plan.md" 2>/dev/null && ! grep -q '^## Planner$' "$IDIR/plan.md" 2>/dev/null; then pass "plan.md titles assistant turns ## Architect"; else fail "plan.md titles assistant turns ## Architect" "$(cat "$IDIR/plan.md" 2>/dev/null)"; fi
 if grep -q 'agreed plan: A then B' "$IDIR/plan.md" 2>/dev/null; then pass "plan.md holds the assistant turn"; else fail "plan.md holds the assistant turn" "$(cat "$IDIR/plan.md" 2>/dev/null)"; fi
 
 echo "Case: GET import reports running, then ready with the dry-run table"

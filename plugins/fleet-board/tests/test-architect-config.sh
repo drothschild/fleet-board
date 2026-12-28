@@ -2,7 +2,7 @@
 #
 # Plain-bash tests for the planner.provider and planner.model config keys.
 #
-# Usage: bash plugins/fleet-board/tests/test-planner-config.sh
+# Usage: bash plugins/fleet-board/tests/test-architect-config.sh
 
 set -uo pipefail
 

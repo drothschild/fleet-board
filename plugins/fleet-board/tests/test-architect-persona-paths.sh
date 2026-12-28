@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stricter check: no absolute or personal path of any kind in the shipped
 # planner persona or config-defaults.json (covers /opt/..., C:\..., ~/...).
-# Usage: bash plugins/fleet-board/tests/test-planner-persona-paths.sh
+# Usage: bash plugins/fleet-board/tests/test-architect-persona-paths.sh
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"

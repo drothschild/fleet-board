@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Plain-bash tests for the planner persona file (config key architect.persona
 # and board-web.py resolve_persona()).
-# Usage: bash plugins/fleet-board/tests/test-planner-persona.sh
+# Usage: bash plugins/fleet-board/tests/test-architect-persona.sh
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"

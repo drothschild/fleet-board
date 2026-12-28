@@ -1988,9 +1988,9 @@ key_sessions() { # key_sessions LABEL: start one import and one Planner session,
   : > "$KEY_LOG"
   export FLEET_BOARD_TEST_IMPORT_ID="key-import-$label" FLEET_BOARD_TEST_PLANNER_ID="key-planner-$label"
   api POST /api/import '{"plan":"# Plan\n## Task 1: A\n","status":"ready"}'
-  api POST /api/planner '{}'
+  api POST /api/architect '{}'
   local pid; pid="$(jq -r '.id' "$BODY_FILE")"
-  api POST "/api/planner/$pid/messages" '{"text":"hello"}'
+  api POST "/api/architect/$pid/messages" '{"text":"hello"}'
   wait_for 'n=$(wc -l < "$KEY_LOG"); [ "$n" -ge 2 ]'
   sleep 0.5
 }

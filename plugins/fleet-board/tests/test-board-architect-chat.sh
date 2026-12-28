@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
 # Plain-bash tests for the planner chat API on board-web.py:
-# POST /api/planner, POST /api/planner/<id>/messages, GET /api/planner/<id>.
+# POST /api/architect, POST /api/architect/<id>/messages, GET /api/architect/<id>.
 # Needs python3, curl, jq.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-chat.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-chat.sh
 
 set -uo pipefail
 
@@ -67,7 +67,7 @@ chmod +x "$FAKE_CLAUDE"
 CWD_LOG="$TMP/cwd.log"
 : > "$CWD_LOG"
 export FLEET_BOARD_CLAUDE="$FAKE_CLAUDE" ARGV_LOG HOLD CWD_LOG FLEET_BOARD_RESEARCH_TIMEOUT=2
-export FLEET_BOARD_TEST_PLANNER_ID=conv1
+export FLEET_BOARD_TEST_ARCHITECT_ID=conv1
 
 REPO="$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXX")"
 git init -q "$REPO"
@@ -107,27 +107,47 @@ assert_body() {
 }
 wait_idle() {
   for _ in $(seq 1 80); do
-    api GET "/api/planner/$1"
+    api GET "/api/architect/$1"
     [ "$(jq -r .running "$BODY_FILE" 2>/dev/null)" = false ] && return 0
     sleep 0.1
   done
 }
 
-PDIR="$TMP/logs/web/acme-toy/planner/conv1"
+PDIR="$TMP/logs/web/acme-toy/architect/conv1"
 
-echo "Case: POST /api/planner returns 200 with a conversation id and a 0700 state directory"
-api POST /api/planner '{}'
+echo "Case: POST /api/architect returns 200 with a conversation id and a 0700 state directory"
+api POST /api/architect '{}'
 assert_code 200 "conversation started"
 assert_body "response carries the conversation id" '.id' 'conv1'
 mode="$(stat -c %a "$PDIR" 2>/dev/null || stat -f %Lp "$PDIR" 2>/dev/null)"
 if [ "$mode" = 700 ]; then pass "state directory has mode 0700"; else fail "state directory has mode 0700" "mode '$mode' for $PDIR"; fi
 
+echo "Case: POST /api/planner returns 404 and the planner routes are gone"
+api POST /api/planner '{}'
+assert_code 404 "old planner start route removed"
+api GET /api/planner/conv1
+assert_code 404 "old planner status route removed"
+api POST /api/planner/conv1/messages '{"text":"x"}'
+assert_code 404 "old planner messages route removed"
+
+echo "Case: a folder left under the old planner directory is not read"
+mkdir -p "$TMP/logs/web/acme-toy/planner/old1"
+printf '[]' > "$TMP/logs/web/acme-toy/planner/old1/transcript.json"
+api GET /api/architect/old1
+assert_code 404 "conversation under planner/ is not found through the architect route"
+
 echo "Case: a message passes the persona text and the board context JSON to claude"
 printf '## Why\nctx\n' > "$TMP/ctx-body.md"
 (cd "$REPO" && bash "$SCRIPTS/board-create.sh" "Context card" "$TMP/ctx-body.md" >/dev/null 2>&1)
-api POST /api/planner/conv1/messages '{"text":"first question"}'
+api POST /api/architect/conv1/messages '{"text":"first question"}'
 assert_code 200 "first message accepted"
 wait_idle conv1
+echo "Case: GET /api/architect/<id> returns id, turns and running for a conversation with one finished turn"
+api GET /api/architect/conv1
+assert_body "GET carries the conversation id" '.id' 'conv1'
+assert_body "GET carries running false" '.running' 'false'
+assert_body "GET carries two turns" '.turns | length' '2'
+assert_body "GET carries exactly id, turns and running" 'keys | join(",")' 'id,running,turns'
 argv="$(sed -n 1p "$ARGV_LOG" | tr '\037' '\n')"
 persona_line="$(sed -n '1,/./p' "$SCRIPTS/../skills/architect/references/persona.md" | grep -m1 '^You are the Architect')"
 case "$argv" in *"$persona_line"*) pass "argv includes the persona text" ;; *) fail "argv includes the persona text" "$argv" ;; esac
@@ -136,34 +156,34 @@ case "$argv" in *"first question"*) pass "argv includes the user turn" ;; *) fai
 case "$argv" in *--resume*) fail "first turn does not pass --resume" "$argv" ;; *) pass "first turn does not pass --resume" ;; esac
 
 echo "Case: the second message resumes the session captured from the first reply"
-api POST /api/planner/conv1/messages '{"text":"second question"}'
+api POST /api/architect/conv1/messages '{"text":"second question"}'
 assert_code 200 "second message accepted"
 wait_idle conv1
 argv2="$(sed -n 2p "$ARGV_LOG" | tr '\037' '\n')"
 if printf '%s\n' "$argv2" | grep -A1 -x -e '--resume' | grep -cx 'sess-1' >/dev/null; then pass "second turn passes --resume sess-1"; else fail "second turn passes --resume sess-1" "$argv2"; fi
 
 echo "Case: GET returns user and assistant turns in order, running true while a reply is in progress"
-api GET /api/planner/conv1
+api GET /api/architect/conv1
 assert_body "four turns so far" '.turns | length' '4'
 assert_body "turn roles alternate in order" '[.turns[].role] | join(",")' 'user,assistant,user,assistant'
 assert_body "assistant turn holds the reply" '.turns[1].text' 'reply 1'
 touch "$HOLD"
-api POST /api/planner/conv1/messages '{"text":"third question"}'
+api POST /api/architect/conv1/messages '{"text":"third question"}'
 assert_code 200 "third message accepted"
-api GET /api/planner/conv1
+api GET /api/architect/conv1
 assert_body "running is true during the reply" '.running' 'true'
 
 echo "Case: a message posted while a reply is running returns 409"
-api POST /api/planner/conv1/messages '{"text":"too soon"}'
+api POST /api/architect/conv1/messages '{"text":"too soon"}'
 assert_code 409 "concurrent message refused"
 rm -f "$HOLD"
 wait_idle conv1
 assert_body "running false once the reply lands" '.running' 'false'
 
 echo "Case: an unknown conversation id returns 404"
-api GET /api/planner/nope
+api GET /api/architect/nope
 assert_code 404 "GET unknown id"
-api POST /api/planner/nope/messages '{"text":"hi"}'
+api POST /api/architect/nope/messages '{"text":"hi"}'
 assert_code 404 "POST unknown id"
 
 echo "Case: the first turn's board context carries the real card data"
@@ -192,7 +212,7 @@ while not os.path.exists(sys.argv[2]):
 PY
 HOLDER=$!
 for _ in $(seq 1 50); do [ -e "$LEDGER.lock.held" ] && break; sleep 0.1; done
-api POST /api/planner/conv1/messages '{"text":"fourth question"}'
+api POST /api/architect/conv1/messages '{"text":"fourth question"}'
 assert_code 200 "message accepted while the ledger lock is held"
 wait_idle conv1
 assert_body "conversation is not still replying" '.running' 'false'
@@ -210,25 +230,25 @@ model_of() {
 }
 LINES_BEFORE="$(wc -l < "$ARGV_LOG" | tr -d ' ')"
 
-echo "Case: when planner.model is null, the claude argv has no --model flag"
-api POST /api/planner/conv1/messages '{"text":"model null"}'
+echo "Case: when architect.model is null, the claude argv has no --model flag"
+api POST /api/architect/conv1/messages '{"text":"model null"}'
 wait_idle conv1
 got="$(model_of $((LINES_BEFORE + 1)))"
-if [ "$got" = NONE ]; then pass "planner.model null -> no --model flag"; else fail "planner.model null -> no --model flag" "got --model $got"; fi
+if [ "$got" = NONE ]; then pass "architect.model null -> no --model flag"; else fail "architect.model null -> no --model flag" "got --model $got"; fi
 
-echo "Case: when planner.model is set, the claude argv contains --model <model>"
-printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\nplanner:\n  model: opus\n' > "$REPO/.fleet-board.yml"
-api POST /api/planner/conv1/messages '{"text":"model set"}'
+echo "Case: when architect.model is set, the claude argv contains --model <model>"
+printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\narchitect:\n  model: opus\n' > "$REPO/.fleet-board.yml"
+api POST /api/architect/conv1/messages '{"text":"model set"}'
 wait_idle conv1
 got="$(model_of $((LINES_BEFORE + 2)))"
-if [ "$got" = opus ]; then pass "planner.model opus -> --model opus"; else fail "planner.model opus -> --model opus" "got '$got'"; fi
+if [ "$got" = opus ]; then pass "architect.model opus -> --model opus"; else fail "architect.model opus -> --model opus" "got '$got'"; fi
 
-echo "Case: after planner.model changes, the next turn of an open chat uses the new model"
-printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\nplanner:\n  model: haiku\n' > "$REPO/.fleet-board.yml"
-api POST /api/planner/conv1/messages '{"text":"model changed"}'
+echo "Case: after architect.model changes, the next turn of an open chat uses the new model"
+printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\narchitect:\n  model: haiku\n' > "$REPO/.fleet-board.yml"
+api POST /api/architect/conv1/messages '{"text":"model changed"}'
 wait_idle conv1
 got="$(model_of $((LINES_BEFORE + 3)))"
-if [ "$got" = haiku ]; then pass "changed planner.model haiku -> --model haiku on the next turn"; else fail "changed planner.model haiku -> --model haiku on the next turn" "got '$got'"; fi
+if [ "$got" = haiku ]; then pass "changed architect.model haiku -> --model haiku on the next turn"; else fail "changed architect.model haiku -> --model haiku on the next turn" "got '$got'"; fi
 
 # prints the value following --tools in argv line $1, or NONE when the flag is absent
 tools_of() {
@@ -279,7 +299,7 @@ done
 echo "Case: --permission-mode stays dontAsk when headless.permission_mode is acceptEdits"
 printf 'board:\n  repo: acme/toy\nworktrees:\n  dir: .fw\nheadless:\n  permission_mode: acceptEdits\n' > "$REPO/.fleet-board.yml"
 LB="$(wc -l < "$ARGV_LOG" | tr -d ' ')"
-api POST /api/planner/conv1/messages '{"text":"accept edits"}'
+api POST /api/architect/conv1/messages '{"text":"accept edits"}'
 wait_idle conv1
 got="$(flag_of $((LB + 1)) --permission-mode)"
 if [ "$got" = dontAsk ]; then pass "acceptEdits config -> resumed turn still --permission-mode dontAsk"; else fail "acceptEdits config -> resumed turn still --permission-mode dontAsk" "got '$got'"; fi
@@ -308,7 +328,7 @@ done
 
 echo "Case: the import-preview session started by Draft cards runs with the import session's tool limit (card 446)"
 LINES_BEFORE_DRAFT="$(wc -l < "$ARGV_LOG" | tr -d ' ')"
-api POST /api/planner/conv1/draft '{}'
+api POST /api/architect/conv1/draft '{}'
 assert_code 200 "draft accepted"
 for _ in $(seq 1 50); do
   [ "$(wc -l < "$ARGV_LOG" | tr -d ' ')" -gt "$LINES_BEFORE_DRAFT" ] && break
@@ -334,7 +354,7 @@ fi
 echo "Case: a planner reply that asks for research starts a separate research session (card 447)"
 LB="$(wc -l < "$ARGV_LOG" | tr -d ' ')"
 LL="$(wc -l < "$LEDGER" | tr -d ' ')"
-api POST /api/planner/conv1/messages '{"text":"research capital of Peru"}'
+api POST /api/architect/conv1/messages '{"text":"research capital of Peru"}'
 assert_code 200 "research-asking message accepted"
 for _ in $(seq 1 100); do [ "$(wc -l < "$ARGV_LOG" | tr -d ' ')" -ge $((LB + 3)) ] && break; sleep 0.1; done
 wait_idle conv1
@@ -371,7 +391,7 @@ if [ "$(jq -s '[.[] | select(.kind=="architect" and .action=="research")] | leng
 
 echo "Case: a research session that fails gives the planner an error line and the chat stays usable"
 LB="$(wc -l < "$ARGV_LOG" | tr -d ' ')"
-api POST /api/planner/conv1/messages '{"text":"research break it"}'
+api POST /api/architect/conv1/messages '{"text":"research break it"}'
 for _ in $(seq 1 100); do [ "$(wc -l < "$ARGV_LOG" | tr -d ' ')" -ge $((LB + 3)) ] && break; sleep 0.1; done
 wait_idle conv1
 FARGV="$(sed -n "$((LB + 3))p" "$ARGV_LOG" | tr '\037' '\n')"
@@ -380,13 +400,13 @@ fprompt="$(printf '%s\n' "$FARGV" | grep -v '^$' | tail -n 1)"
 case "$fprompt" in "[research error]"*) pass "planner prompt (last argv element) is a research error line" ;; *) fail "planner prompt (last argv element) is a research error line" "$fprompt" ;; esac
 case "$fprompt" in *"[research result"*) fail "failed research prompt holds no result block" "$fprompt" ;; *) pass "failed research prompt holds no result block" ;; esac
 assert_body "chat is idle after a failed research" '.running' 'false'
-api POST /api/planner/conv1/messages '{"text":"still there?"}'
+api POST /api/architect/conv1/messages '{"text":"still there?"}'
 assert_code 200 "chat accepts a message after a failed research"
 wait_idle conv1
 
 echo "Case: a research session that times out gives the planner an error line"
 LB="$(wc -l < "$ARGV_LOG" | tr -d ' ')"
-api POST /api/planner/conv1/messages '{"text":"research hang forever"}'
+api POST /api/architect/conv1/messages '{"text":"research hang forever"}'
 for _ in $(seq 1 150); do [ "$(wc -l < "$ARGV_LOG" | tr -d ' ')" -ge $((LB + 3)) ] && break; sleep 0.1; done
 wait_idle conv1
 FARGV="$(sed -n "$((LB + 3))p" "$ARGV_LOG" | tr '\037' '\n')"

@@ -4,7 +4,7 @@
 # animation (the sheet gets the "split" class) for the returned import.
 # Needs node.
 #
-# Usage: bash plugins/fleet-board/tests/test-board-planner-chat-split.sh
+# Usage: bash plugins/fleet-board/tests/test-board-architect-chat-split.sh
 
 set -uo pipefail
 unset CDPATH
@@ -31,10 +31,10 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
   const h = loadBoard(boardJs, async (url, opts) => {
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
-    else if (url === "/api/planner" && opts.method === "POST") data = {id: "c1"};
-    else if (url === "/api/planner/c1/draft") data = {import_id: "imp7"};
-    else if (url === "/api/planner/c1/messages") data = {ok: true};
-    else if (url === "/api/planner/c1") data = {running: false, turns: [{role: "user", text: "plan"}, {role: "assistant", text: "reply"}]};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/draft") data = {import_id: "imp7"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1") data = {running: false, turns: [{role: "user", text: "plan"}, {role: "assistant", text: "reply"}]};
     else if (url === "/api/import/imp7") data = {state: "ready", elapsed_s: 2, table: "t", cards: {cards: [{key: "a", title: "A"}, {key: "b", title: "B"}]}};
     else throw new Error("Unexpected request: " + opts.method + " " + url);
     return {ok: true, status: 200, json: async () => data};
