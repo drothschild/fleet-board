@@ -1188,3 +1188,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
   .epic-right { position: static; }
   .epic-row { grid-template-columns: 1fr; }
 }
+
+.card-epic { font: 600 11px/1.3 var(--mono); color: var(--stack); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+.dr-epic { margin: 0 0 6px; }
+.dr-epic-link { color: var(--stack); font: 600 11.5px/1.5 var(--mono); }
+.epic-board-link { display: inline-block; margin-bottom: 8px; font-size: 12px; }
