@@ -211,6 +211,12 @@ if [ "$(wc -l < "$ARGV_LOG" | tr -d ' ')" = 1 ]; then pass "chat started after t
 prov="$(jq -r .provider "$PDIR/conv3x/meta.json" 2>/dev/null)"
 if [ "$prov" = "codex" ]; then pass "new chat records provider codex in meta.json"; else fail "new chat records provider codex in meta.json" "got '$prov'"; fi
 
+assert_body() { # $1 = name, $2 = jq filter, $3 = expected value, checked on the last response body
+  local got
+  got="$(jq -r "$2" "$BODY_FILE" 2>/dev/null)"
+  if [ "$got" = "$3" ]; then pass "$1"; else fail "$1" "got '$got', want '$3' (code $LAST_CODE)"; fi
+}
+
 echo "Case: FLEET_BOARD_TEST_ARCHITECT_ID names the conversation and FLEET_BOARD_TEST_PLANNER_ID is read when it is unset"
 start_server '  provider: claude' abc
 assert_body "ARCHITECT_ID=abc gives the conversation id abc" '.id' 'abc'
