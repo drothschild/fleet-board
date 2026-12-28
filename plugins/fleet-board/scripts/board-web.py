@@ -2286,7 +2286,17 @@ def get_epics(params, body):
     rc, out, err = epic_run("list", *(["--all"] if all_ else []))
     if rc != 0:
         raise ApiError(500, err.rstrip("\n") or "cannot list the epics")
-    return 200, json.loads(out)
+    rows = json.loads(out)
+    if rows:
+        rc, out, err = epic_run("relations", "--all")
+        if rc != 0:
+            raise ApiError(500, err.rstrip("\n") or "cannot read the epics' relations")
+        relations = json.loads(out)
+        for row in rows:
+            rel = relations.get(str(row["id"])) or {}  # a closed epic has none
+            for key in ("touches", "waits_on"):
+                row[key] = sorted({r["epic"] for r in rel.get(key) or []})
+    return 200, rows
 
 
 def get_epic(params, body):
@@ -2355,6 +2365,20 @@ def clear_epic_attention(params, body):
     return 200, epic_read(id)
 
 
+def get_epic_relations(params, body):
+    rc, out, err = epic_run("relations", params["id"])
+    if rc != 0:
+        raise epic_fail(params["id"], rc, err)
+    return 200, json.loads(out)
+
+
+def get_epic_report(params, body):
+    rc, out, err = epic_run("report", params["id"])
+    if rc != 0:
+        raise epic_fail(params["id"], rc, err)
+    return 200, PlainText(out)
+
+
 def get_epic_revision(params, body):
     cfg, dir = ctx()
     path = dir / "epics" / params["id"] / "revisions" / ("%s.md" % params["rev"])
@@ -2386,6 +2410,8 @@ ROUTES = [
     ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)", get_epic),
     ("PATCH", r"/api/epics/(?P<id>[1-9][0-9]*)", edit_epic),
     ("POST", r"/api/epics/(?P<id>[1-9][0-9]*)/attention/(?P<index>[0-9]+)/clear", clear_epic_attention),
+    ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)/relations", get_epic_relations),
+    ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)/report", get_epic_report),
     ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)/revisions/(?P<rev>[0-9]+)", get_epic_revision),
     ("GET", r"/api/supervisor", get_supervisor),
     ("GET", r"/api/usage", get_usage),

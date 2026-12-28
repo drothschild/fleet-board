@@ -1184,6 +1184,11 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .epic-log-label { font-size: 12px; font-weight: 600; margin-top: 4px; }
 .epic-log-list { margin: 2px 0 0 18px; padding: 0; }
 .epic-error { color: var(--warn); }
+.epic-rel { text-decoration: none; }
+.epic-relation { margin: 0 0 4px; font-size: 13px; overflow-wrap: anywhere; }
+.epic-report { margin-bottom: 16px; }
+.epic-report[hidden] { display: none; }
+.epic-report-text { margin: 0; max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--mono); }
 @media (max-width: 800px) {
   .epic-cols { grid-template-columns: 1fr; }
   .epic-right { position: static; }

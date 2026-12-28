@@ -3739,6 +3739,11 @@ async function showEpicList(seq) {
     main.appendChild(epicLink("/epics/" + e.id, e.title, "epic-title"));
     if (e.effective_state && e.effective_state !== "open") main.appendChild(el("span", "epic-chip", e.effective_state));
     if (e.attention) main.appendChild(el("span", "epic-flag", "needs attention · " + e.attention));
+    [["touches", e.touches], ["waits on", e.waits_on]].forEach(function (rel) {
+      (rel[1] || []).forEach(function (id) {
+        main.appendChild(epicLink("/epics/" + id, rel[0] + " E" + id, "epic-chip epic-rel"));
+      });
+    });
     row.appendChild(main);
     row.appendChild(epicBar(e.progress));
     list.appendChild(row);
@@ -3797,11 +3802,15 @@ async function showEpicPage(id, seq) {
   titleBox.appendChild(el("span", "epic-chip epic-state", e.effective_state));
   head.appendChild(titleBox);
   const closed = e.state === "closed";
-  head.appendChild(epicButton(closed ? "Reopen epic" : "Close epic", "", async function () {
+  const report = epicReport(e.id);
+  const buttons = el("div", "epic-actions");
+  buttons.appendChild(epicButton("Report", "", report.show));
+  buttons.appendChild(epicButton(closed ? "Reopen epic" : "Close epic", "", async function () {
     const res = await writeApi("PATCH", "/api/epics/" + e.id, { state: closed ? "open" : "closed" });
     if (!res.ok) { showToast(errorText(res), "error"); return; }
     reload();
   }));
+  head.appendChild(buttons);
 
   const bar = epicBar(e.progress);
   bar.classList.add("epic-page-bar");
@@ -3830,13 +3839,76 @@ async function showEpicPage(id, seq) {
   const left = el("div", "epic-left");
   const right = el("div", "epic-right");
   left.appendChild(epicChildren(kids, e.id));
+  left.appendChild(epicRelations(e.id));
   left.appendChild(epicLog(e, kids));
   right.appendChild(epicIntent(e, reload));
   right.appendChild(epicDesign(e));
   cols.appendChild(left);
   cols.appendChild(right);
 
-  v.replaceChildren(epicLink("/epics", "← Epics", "epic-back"), head, bar, attention, cols);
+  v.replaceChildren(epicLink("/epics", "← Epics", "epic-back"), head, bar, report.panel, attention, cols);
+}
+
+// epicReport(id): the hidden report panel and the function that fetches the report into it. The
+// report is markdown shown as literal text, so Copy gives exactly what is on the page.
+function epicReport(id) {
+  const panel = el("section", "epic-box epic-report");
+  panel.hidden = true;
+  const head = el("div", "epic-box-head");
+  head.appendChild(el("h3", "epic-box-title", "Report"));
+  const text = el("pre", "epic-report-text");
+  head.appendChild(epicButton("Copy", "", async function () {
+    try {
+      await navigator.clipboard.writeText(text.textContent);
+      showToast("Copied the report.");
+    } catch (err) {
+      showToast("The browser did not allow the copy; select the text instead.", "error");
+    }
+  }));
+  head.appendChild(epicButton("Hide", "", function () { panel.hidden = true; }));
+  panel.appendChild(head);
+  panel.appendChild(text);
+  return { panel: panel, show: async function () {
+    let body;
+    try {
+      const res = await fetch("/api/epics/" + id + "/report");
+      if (!res.ok) throw new Error("the report is not available");
+      body = await res.text();
+    } catch (err) {
+      showToast(String(err.message || err), "error");
+      return;
+    }
+    text.textContent = body;
+    panel.hidden = false;
+  } };
+}
+
+// epicRelations(id): the epics this one touches (with the shared paths), waits on and holds up.
+// It fills itself, so the page does not wait for it.
+function epicRelations(id) {
+  const box = el("section", "epic-box epic-relations");
+  box.appendChild(el("h3", "epic-box-title", "Other epics"));
+  const body = el("div", "epic-relations-body");
+  box.appendChild(body);
+  const line = function () {
+    const row = el("p", "epic-relation");
+    Array.prototype.forEach.call(arguments, function (part) {
+      row.appendChild(typeof part === "string" ? document.createTextNode(part) : part);
+    });
+    body.appendChild(row);
+  };
+  const epic = function (n) { return epicLink("/epics/" + n, "E" + n); };
+  const card = function (n) { return epicLink("/cards/" + n, "C" + n); };
+  api("GET", "/api/epics/" + id + "/relations").catch(function () {
+    return { ok: false, status: 0, data: { error: "the board server did not answer" } };
+  }).then(function (r) {
+    if (!r.ok) { body.appendChild(el("p", "epic-error", errorText(r))); return; }
+    (r.data.touches || []).forEach(function (t) { line("touches ", epic(t.epic), ": " + t.paths.join(", ")); });
+    (r.data.waits_on || []).forEach(function (w) { line(card(w.child), " waits on ", card(w.on), " of ", epic(w.epic)); });
+    (r.data.waited_on_by || []).forEach(function (w) { line(card(w.child), " of ", epic(w.epic), " waits on ", card(w.on)); });
+    if (!body.children.length) body.appendChild(el("p", "epic-empty", "None"));
+  });
+  return box;
 }
 
 function epicChildren(kids, epicId) {
