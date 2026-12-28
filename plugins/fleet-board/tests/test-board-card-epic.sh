@@ -106,7 +106,12 @@ class CardEpicApi(wc.SupervisorWebContract):
 
     def test_changing_a_cards_epic_leaves_its_premise_stamp_unchanged(self):
         self.make_epic("Billing", "Ship invoices")
-        stamp = {"checked_at": "2026-11-10T09:00:00Z", "head": "abc123", "scope": ["a.sh"]}
+        # Give the toy repo a default head (origin/main), so a re-stamp would print a real stamp
+        # and replace this one.
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "head"], check=True)
+        subprocess.run(git + ["update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        stamp = {"sha": "a" * 40, "at": "2026-11-10T09:00:00Z", "by": "implement"}
         self.card(3, premise=stamp)
         self.start_web()
         code, body = self.http("PATCH", "/api/cards/3", {"epic": 1})
