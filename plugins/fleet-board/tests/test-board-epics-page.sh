@@ -180,6 +180,14 @@ class EpicsApi(wc.SupervisorWebContract):
         self.assertEqual([(r["id"], r["touches"], r["waits_on"]) for r in rows],
                          [(1, [2], [2]), (2, [1], []), (3, [], [])])
 
+    def test_api_epics_lists_the_epics_when_a_card_has_a_body_that_is_not_text(self):
+        self.related()
+        self.card(22, "blocked", epic=2, body=5)
+        self.start_web()
+        code, rows = self.http("GET", "/api/epics")
+        self.assertEqual(code, 200, rows)
+        self.assertEqual([(r["id"], r["touches"]) for r in rows], [(1, [2]), (2, [1]), (3, [])])
+
     def test_api_epics_all_1_gives_a_closed_epic_empty_touches_and_waits_on(self):
         self.related()
         self.run_epic("set-state", 2, "closed")

@@ -109,6 +109,52 @@ touches "a closed epic is left out" '[{"epic":3,"paths":["src/a.js"]}]'
 run "$R" relations 2
 eq "a closed epic has no relations" "$RC $OUT" '0 {"touches":[],"waits_on":[],"waited_on_by":[]}'
 
+# --- relations: a Scope of the whole repository ---------------------------------
+mkrepo whole
+card 11 ready 1 ./
+card 21 ready 2 src/a.js
+touches "a Scope of ./ alone is the whole repository" '[{"epic":2,"paths":["src/a.js"]}]'
+run "$R" relations 2
+eq "the whole repository is seen from the other side" "$(rel .touches)" '[{"epic":1,"paths":["src/a.js"]}]'
+card 21 ready 2 ./
+touches "two Scopes of the whole repository touch at ./" '[{"epic":2,"paths":["./"]}]'
+card 21 ready 2 src/a.js '{"repo":"o/other"}'
+touches "the whole repository does not touch another repository" '[]'
+card 21 ready 2 ""
+touches "the whole repository does not touch a child that names no path" '[]'
+card 11 ready 1 "" '{"body":"## Scope\n- `./`\n- `src/b.js`\n"}'
+card 21 ready 2 src/a.js
+touches "./ beside a real path is dropped, as the scheduler drops it" '[]'
+
+# --- relations: a corrupted card ------------------------------------------------
+mkrepo corrupt
+card 11 ready 1 src/a.js
+card 21 ready 2 src/a.js
+for x in '{"body":5}' '{"body":{"a":1}}' '{"body":["## Scope"]}' '{"blocked_by":"11"}' '{"repo":7}'; do
+  card 22 blocked 2 "" "$x"
+  touches "a card with $x does not hide the other cards' relations" '[{"epic":2,"paths":["src/a.js"]}]'
+  run "$R" report 1
+  eq "report still works beside a card with $x" "$RC $ERR" "0 "
+done
+
+# --- relations: many paths ------------------------------------------------------
+# 10 epics with 600 paths each: comparing every pair of paths takes most of a minute, a lookup a second
+mkrepo many
+for i in 4 5 6 7 8 9 10; do run "$R" create --title-file "$WORK/title.txt"; done
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  jq -n --argjson i "$i" '{number: (100 + $i), title: "many", state: "ready", epic: $i, blocked_by: [],
+    body: ("## Scope\n- `src/shared.js`\n" + ([range(599) | "- `src/e\($i)/d\(. % 20)/f\(.).js`\n"] | add))}' \
+    > "$R/.fleet-board/cards/$((100 + i)).json"
+done
+START=$SECONDS
+run "$R" relations --all
+TOOK=$((SECONDS - START))
+eq "each of ten epics touches the nine others at the shared path" \
+  "$RC $(jq -c '[.[] | .touches | length] | unique' <<<"$OUT") $(jq -c '[.[] | .touches[].paths] | unique' <<<"$OUT")" \
+  '0 [9] [["src/shared.js"]]'
+if [ "$TOOK" -lt 15 ]; then pass "relations over 6000 paths takes under 15s"
+else fail "relations over 6000 paths takes under 15s" "took ${TOOK}s"; fi
+
 # --- relations: waits_on, waited_on_by -----------------------------------------
 mkrepo wait
 card 11 ready 1 "" '{"blocked_by":[12,21,40]}'
