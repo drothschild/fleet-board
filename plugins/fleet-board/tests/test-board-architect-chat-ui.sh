@@ -169,6 +169,78 @@ $OUT
 EOF
 case "$OUT" in *"ok   "*) ;; *) fail "enter driver produced results" "$OUT" ;; esac
 
+echo "Case: assistant replies render as markdown, user turns stay plain"
+DRIVER3="$(mktemp)"
+trap 'rm -f "$DRIVER" "$DRIVER2" "$DRIVER3"' EXIT
+cat > "$DRIVER3" <<'JS'
+"use strict";
+const path = require("node:path");
+const loadBoard = require(path.join(process.argv[2], "board-interaction-harness.js"));
+const boardJs = path.join(process.argv[3], "board.js");
+process.on("unhandledRejection", () => {});
+const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name + (cond ? "" : "\t" + info));
+// Open the chat with one turn and return the rendered turn element.
+async function render(role, text) {
+  const states = [{key: "backlog", name: "Backlog"}];
+  const h = loadBoard(boardJs, async (url, opts) => {
+    let data;
+    if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
+    else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {ok: true};
+    else if (url === "/api/architect/c1") data = {running: false, turns: [{role, text}]};
+    else throw new Error("Unexpected request: " + opts.method + " " + url);
+    return {ok: true, status: 200, json: async () => data};
+  });
+  await h.flush();
+  await h.$("plan-btn").fire("click");
+  h.$("pl-input").value = "hi";
+  await h.$("pl-send").fire("click");
+  const t = h.timers.splice(0); for (const fn of t) { try { await fn(); } catch (e) {} } await h.flush();
+  const turn = h.$("pl-transcript").children[0];
+  const all = turn ? turn.all() : [];
+  return {turn, all, tags: all.map(n => n.tagName)};
+}
+(async () => {
+  try {
+    let r = await render("assistant", "**bold** and a list:\n- one\n- two");
+    const ul = r.all.find(n => n.tagName === "UL");
+    ok("An assistant turn with bold and a list renders a strong element and a list with two items",
+      r.tags.includes("STRONG") && !!ul && ul.children.filter(c => c.tagName === "LI").length === 2, JSON.stringify(r.tags));
+    ok("An assistant turn renders inside an element with the classes pl-turn and md",
+      !!r.turn && r.turn.classList.contains("pl-turn") && r.turn.classList.contains("md"), r.turn && r.turn.className);
+    r = await render("assistant", "```js\nconst a = 1;\n```");
+    const pre = r.all.find(n => n.tagName === "PRE");
+    ok("An assistant turn with a fenced code block renders a pre element with the code as its text",
+      !!pre && pre.textContent === "const a = 1;", pre ? JSON.stringify(pre.textContent) : JSON.stringify(r.tags));
+    r = await render("assistant", "<img src=x onerror=alert(1)>");
+    ok("An assistant turn holding an img tag renders that text literally and creates no img element",
+      !r.tags.includes("IMG") && r.turn.textContent.includes("<img src=x onerror=alert(1)>"), JSON.stringify([r.tags, r.turn && r.turn.textContent]));
+    r = await render("user", "**not bold**");
+    ok("A user turn renders the asterisks as text and no strong element",
+      !r.tags.includes("STRONG") && r.turn.textContent === "**not bold**" && !r.turn.classList.contains("md"), JSON.stringify([r.tags, r.turn && r.turn.textContent]));
+    r = await render("assistant", "[error] **claude** exited 1");
+    ok("An assistant turn starting with [error] renders as plain text in a pl-turn element",
+      !r.tags.includes("STRONG") && r.turn.textContent === "[error] **claude** exited 1" && r.turn.classList.contains("pl-turn") && !r.turn.classList.contains("md"), JSON.stringify([r.tags, r.turn && r.turn.className]));
+    r = await render("assistant", "see [docs](https://example.com/x)");
+    const a = r.all.find(n => n.tagName === "A");
+    ok("A link in an assistant turn opens in a new tab with rel noopener",
+      !!a && a.target === "_blank" && /noopener/.test(a.rel || ""), a ? JSON.stringify([a.target, a.rel]) : JSON.stringify(r.tags));
+  } catch (e) {
+    ok("markdown chat render ran without an error", false, String(e && e.message || e));
+  }
+})();
+JS
+OUT="$(node "$DRIVER3" "$SCRIPT_DIR" "$STATIC" 2>&1)"
+while IFS= read -r line; do
+  case "$line" in
+    "ok   "*) pass "${line#ok   }" ;;
+    "FAIL "*) fail "${line#FAIL }" "" ;;
+  esac
+done <<EOF
+$OUT
+EOF
+case "$OUT" in *"ok   "*) ;; *) fail "markdown driver produced results" "$OUT" ;; esac
+
 echo "Case: chat and import labels say Architect, not Claude or Planner"
 TITLE="$(grep -o '<h2 id="pl-h"[^>]*>[^<]*</h2>' "$STATIC/index.html" | sed 's/<[^>]*>//g')"
 if [ "$TITLE" = "Architect" ] && ! printf '%s' "$TITLE" | grep -ci claude >/dev/null; then pass "The chat panel heading reads Architect and doesn't contain Claude"; else fail "The chat panel heading reads Architect and doesn't contain Claude" "title: '$TITLE'"; fi
