@@ -309,8 +309,12 @@ assert_jq "epic-pending-fails: one warning" '[.warnings[] | select(test("epic"))
 epic_case "$EPICS_ON"; run_check "$SCRIPT" --candidates
 assert_jq "epic-candidates: the row for 7 with epic 1" '.candidates[] | select(.number == 7) | {action, epic, state}' \
   '{"action":"record_epic","epic":1,"state":"done"}'
+assert_jq "epic-candidates: the record_epic row keeps its pull request link" \
+  '.candidates[] | select(.action == "record_epic") | .pr_url | test("^https://github.com/[^/]+/[^/]+/pull/[0-9]+$")' 'true'
 epic_case "$EPICS_ON"; run_check "$SCRIPT" --candidates --card 7
 assert_jq "epic-one-card: the record_epic row" '[.candidates[] | {number, action, epic}]' '[{"number":7,"action":"record_epic","epic":1}]'
+assert_jq "epic-one-card: the record_epic row keeps its pull request link" \
+  '.candidates[] | select(.action == "record_epic") | .pr_url | test("^https://github.com/[^/]+/[^/]+/pull/[0-9]+$")' 'true'
 # settle card 12, so card 7 is not in the plan for another reason
 epic_case "$EPICS_ON"; run_check "$SCRIPT" --settle-merge 12
 assert_jq "epic-settle: no record_epic row" '[.cards[] | select(.action == "record_epic")]' '[]'
