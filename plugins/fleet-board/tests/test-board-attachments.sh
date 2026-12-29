@@ -176,8 +176,8 @@ check "a path-like name is accepted as a label" "$LAST_CODE" 200
 AID2="$(jq -r .aid "$BODY_FILE")"
 check "it is stored under attachments/<aid>.png" "$([ -f "$ARCH/conv1/attachments/$AID2.png" ] && echo yes || echo no)" yes
 check "no x.png appears next to the conversation" "$(find "$ARCH" "$TMP/logs-conv1" -name 'x.png' | wc -l | tr -d ' ')" 0
-check "the stored folder holds only <aid>.png files" \
-  "$(ls "$ARCH/conv1/attachments" | grep -vcE '^[A-Za-z0-9]+\.png$')" 0
+check "the stored folder holds only <aid>.png files and the names label file" \
+  "$(ls "$ARCH/conv1/attachments" | grep -vcE '^([A-Za-z0-9]+\.png|names\.json)$')" 0
 
 echo "Case: a JPEG is stored with a .jpg extension"
 upload "/api/architect/conv1/attachments?name=pic.jpg" image/jpeg "$JPG" -H 'X-Fleet-Board: 1'
