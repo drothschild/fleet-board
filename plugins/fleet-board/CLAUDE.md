@@ -67,7 +67,7 @@ no file here. The gate's residual bypasses and false positives are listed in the
   without `epics/`, exit 1 when `epics/` cannot be read. `relations <id>` prints `{touches: [{epic, paths}], waits_on:
   [{epic, child, on}], waited_on_by: [{epic, child, on}]}` over open epics (`--all`: one object keyed by id), from children not
   done or wont_do. Overlap is tick-plan's rule on `FB_SCOPE_JQ` paths, except that a Scope whose every path is in
-  `supervisor.scope_ignore`, or that names no path, touches nothing (`pg_drop` keeps such a list). `report <id>` prints markdown from the
+  `supervisor.scope_ignore`, or that names no path, touches nothing (`pg_drop` keeps such a list); `./` alone is the whole repository. A card field of the wrong type reads as absent. `report <id>` prints markdown from the
   record alone. The page serves both at `GET /api/epics/<id>/relations` and `/report` (plain text), and `GET /api/epics`
   rows add `touches` and `waits_on` (epic ids).
   Canonical states (`FB_STATES` in `board-lib.sh`, set by `fb_load_config`, not a
