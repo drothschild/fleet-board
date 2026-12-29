@@ -1199,3 +1199,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .dr-epic { margin: 0 0 6px; }
 .dr-epic-link { color: var(--stack); font: 600 11.5px/1.5 var(--mono); }
 .epic-board-link { display: inline-block; margin-bottom: 8px; font-size: 12px; }
+
+.pl-list { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 6px; }
+.pl-list:empty { display: none; }
+.pl-list-item { max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

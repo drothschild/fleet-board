@@ -2729,6 +2729,7 @@ async function openPlanner() {
   pl.id = r.data.id;
   setPlannerBusy(false);
   $("pl-input").focus();
+  loadPlannerList(pl);
 }
 
 // closePlanner(): back to the board. A reply still running on the server is left to land.
@@ -2744,17 +2745,50 @@ function closePlanner() {
   if (inside || document.activeElement === document.body) $("plan-btn").focus({ preventScroll: true });
 }
 
-// requestClosePlanner(): the user's close (button, Escape). A chat with messages would be lost, so ask first.
+// requestClosePlanner(): the user's close (button, Escape). The conversation is stored on the server, so
+// closing never loses it and asks nothing.
 function requestClosePlanner() {
-  const pl = S.pl;
-  if (!pl) return;
-  if (plannerHasUserTurn()) {
-    const msg = pl.busy
-      ? "A planner reply is still running. If you close now the reply will be lost. Close anyway?"
-      : "If you close the planner now, this conversation will be lost. Close anyway?";
-    if (!confirm(msg)) return;
-  }
+  if (!S.pl) return;
   closePlanner();
+}
+
+// loadPlannerList(pl): the stored conversations, newest first, as buttons that reopen one.
+async function loadPlannerList(pl) {
+  const box = $("pl-list");
+  if (!box) return;
+  let r;
+  try {
+    r = await api("GET", "/api/architect");
+  } catch (e) {
+    return;
+  }
+  if (S.pl !== pl || !r.ok || !Array.isArray(r.data)) return;
+  box.replaceChildren();
+  for (const c of r.data) {
+    if (!c || typeof c.id !== "string" || c.id === pl.id) continue;
+    const b = el("button", "btn pl-list-item", c.title || c.id);
+    b.type = "button";
+    b.addEventListener("click", function () { reopenPlanner(pl, c.id); });
+    box.appendChild(b);
+  }
+}
+
+// reopenPlanner(pl, id): shows a stored conversation's turns; the next message continues it.
+async function reopenPlanner(pl, id) {
+  if (S.pl !== pl || pl.busy) return;
+  const r = await writeApi("GET", "/api/architect/" + encodeURIComponent(id));
+  if (S.pl !== pl || pl.busy) return; // closed, or a message was sent meanwhile
+  if (!r.ok || !Array.isArray(r.data.turns)) {
+    showToast("The conversation did not open: " + errorText(r), "error");
+    return;
+  }
+  pl.id = id;
+  pl.turns = r.data.turns.filter(function (t) { return t && typeof t === "object"; });
+  renderTurns();
+  setPlannerBusy(r.data.running === true);
+  if (r.data.running === true) pl.timer = setTimeout(function () { pollPlanner(pl); }, PLANNER_POLL_MS);
+  $("pl-input").focus();
+  loadPlannerList(pl);
 }
 
 async function sendPlanner() {
