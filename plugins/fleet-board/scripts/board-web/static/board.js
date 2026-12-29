@@ -2684,6 +2684,17 @@ function renderTurns() {
     else div.textContent = text;
     box.appendChild(div);
     if (Array.isArray(t.drafts) && t.drafts.length) box.appendChild(renderDrafts(t));
+    if (Array.isArray(t.rewrites) && t.rewrites.length) {
+      const rw = el("div", "pl-rewrites");
+      for (const r of t.rewrites) {
+        const line = el("div", "pl-rewrite");
+        line.appendChild(el("span", null, "Rewrite proposed for "));
+        line.appendChild(epicLink("/cards/" + r.card, "C" + r.card, "pl-rewrite-link"));
+        line.appendChild(el("span", "pl-rewrite-summary", ": " + String(r.summary)));
+        rw.appendChild(line);
+      }
+      box.appendChild(rw);
+    }
     if (Array.isArray(t.dropped) && t.dropped.length) {
       const dropped = el("div", "pl-dropped");
       for (const d of t.dropped) {

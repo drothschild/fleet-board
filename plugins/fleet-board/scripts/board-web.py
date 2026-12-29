@@ -1547,6 +1547,7 @@ def planner_status(id: str) -> dict:
 
 OUTBOX_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 OUTBOX_CARD_RE = re.compile(r"^card-.+\.json$")
+OUTBOX_REWRITE_RE = re.compile(r"^rewrite-([0-9]+)\.json$")
 OUTBOX_MAX_BYTES = 2 * 1024 * 1024
 OUTBOX_MAX_FILES = 20
 DRAFT_FIELDS = ("title", "why", "scope", "acceptance", "depends_on", "labels")
@@ -1623,11 +1624,94 @@ def file_kind(st):
     return {0o120000: "link", 0o040000: "dir", 0o100000: "file"}.get(st.st_mode & 0o170000, "other")
 
 
+def default_head():
+    """The 40-hex commit of the local ref of the default branch (fl_default_head's order), or None."""
+    for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main"):
+        rc, out, _ = run_script(APP["root"], ["git", "-C", APP["root"], "rev-parse", "--verify", "-q", ref + "^{commit}"])
+        sha = out.strip()
+        if rc == 0 and re.fullmatch(r"[0-9a-f]{40}", sha):
+            return sha
+    return None
+
+
+_REWRITE_LOCK = threading.RLock()  # one rewrite proposal at a time
+
+
+def rewrite_comment(card: dict, prop: dict) -> str:
+    def items(xs):
+        return "\n".join("- %s" % a for a in xs if isinstance(a, str)) or "(none)"
+    return ("Waiting for a person: approve this rewrite from the Architect?\n\n%s\n\n"
+            "Current Scope:\n%s\n\nProposed Scope:\n%s\n\nCurrent acceptance:\n%s\n\nProposed acceptance:\n%s\n"
+            % (prop["summary"], scope_text(card.get("body")) or "(none)", prop["scope"],
+               items(card.get("acceptance") or []), items(prop["acceptance"])))
+
+
+def apply_rewrite(name: str, raw: bytes):
+    """(rewrite, reason): the {card, summary} of an accepted rewrite-<n>.json (the proposal is stored, the card
+    moved to Blocked and commented), or the reason it is dropped."""
+    n = int(OUTBOX_REWRITE_RE.match(name).group(1))
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "not valid JSON"
+    if not isinstance(data, dict):
+        return None, "not a JSON object"
+    if not is_int(data.get("card")) or data["card"] != n:
+        return None, "card must be %d, the number in the file name" % n
+    scope, acc, summary = data.get("scope"), data.get("acceptance"), data.get("summary")
+    if not isinstance(scope, str) or not scope.strip():
+        return None, "scope must be a non-empty string"
+    if not isinstance(acc, list) or not all(isinstance(a, str) for a in acc):
+        return None, "acceptance must be a list of strings"
+    acc = [a.strip() for a in acc if a.strip()]
+    if not acc:
+        return None, "acceptance is empty"
+    if not isinstance(summary, str):
+        return None, "summary must be a string"
+    with _REWRITE_LOCK:
+        try:
+            card = read_card(ctx()[1], n)
+        except ApiError:
+            return None, "C%d does not exist" % n
+        proposal, state = card.get("proposal"), card.get("state")
+        replace = False
+        if isinstance(proposal, dict) and proposal.get("source") != "architect":
+            return None, "C%d already has a premise-check proposal" % n
+        if isinstance(proposal, dict) and state == "blocked" and proposal.get("from") in ("backlog", "ready"):
+            replace, origin = True, proposal["from"]
+        else:
+            if state not in ("backlog", "ready"):
+                return None, "C%d is %s; only a Backlog or Ready card can be rewritten" % (n, state)
+            if card.get("pr_url"):
+                return None, "C%d has a pull request" % n
+            origin = state
+        if not scope_paths("## Scope\n" + scope):
+            return None, "Scope names no repository path"
+        head = default_head()
+        if head is None:
+            return None, "the default branch's head cannot be read"
+        prop = {"kind": "rewrite", "source": "architect", "from": origin, "head": head,
+                "scope": scope, "acceptance": acc, "summary": summary}
+        paths = [temp_text(json.dumps(prop))]
+        try:
+            board_write(["bash", script("premise-settle.sh"), "propose", str(n), paths[0]])
+            if not replace:
+                board_write(["bash", script("board-move.sh"), str(n), "blocked"])
+                paths.append(temp_text(rewrite_comment(card, prop)))
+                board_write(["bash", script("board-comment.sh"), str(n), paths[1]])
+        except ApiError as exc:
+            return None, exc.msg
+        finally:
+            for path in paths:
+                os.unlink(path)
+    return {"card": n, "summary": summary}, None
+
+
 def collect_outbox(pdir: Path) -> dict:
     """Takes the files in the conversation's outbox when a turn ends and empties it. Returns the keys the turn
-    gains: drafts (ids) and dropped ({name, reason}), each only when not empty."""
+    gains: drafts (ids), rewrites ({card, summary}) and dropped ({name, reason}), each only when not empty."""
     box = pdir / "outbox"
-    drafts, dropped = [], []
+    drafts, dropped, rewrites, rewrite_raws = [], [], [], []
     try:
         if box.is_symlink() or not box.is_dir():
             return {}
@@ -1655,7 +1739,7 @@ def collect_outbox(pdir: Path) -> dict:
                     reason = "more than %d files in a turn" % OUTBOX_MAX_FILES
                 elif st.st_size > OUTBOX_MAX_BYTES:
                     reason = "larger than 2 MiB"
-                elif not OUTBOX_CARD_RE.match(name):
+                elif not (OUTBOX_CARD_RE.match(name) or OUTBOX_REWRITE_RE.match(name)):
                     reason = "not a kind the board accepts"
                 else:
                     taken += 1
@@ -1666,7 +1750,9 @@ def collect_outbox(pdir: Path) -> dict:
                         reason, raw = "larger than 2 MiB", None
             except OSError as exc:
                 reason = "cannot be read: %s" % exc.strerror
-            if reason is None and raw is not None:
+            if reason is None and raw is not None and OUTBOX_REWRITE_RE.match(name):
+                rewrite_raws.append((name, raw))
+            elif reason is None and raw is not None:
                 fields, reason = outbox_card(raw)
                 if reason is None:
                     nums = [int(d["draft_id"][1:]) for d in stored if re.fullmatch(r"d[0-9]+", d["draft_id"])]
@@ -1685,9 +1771,17 @@ def collect_outbox(pdir: Path) -> dict:
                 pass
         if drafts:
             write_drafts(pdir, stored)
+    for name, raw in rewrite_raws:
+        rewrite, reason = apply_rewrite(name, raw)
+        if reason is not None:
+            dropped.append({"name": name, "reason": reason})
+        else:
+            rewrites = [r for r in rewrites if r["card"] != rewrite["card"]] + [rewrite]
     out = {}
     if drafts:
         out["drafts"] = drafts
+    if rewrites:
+        out["rewrites"] = rewrites
     if dropped:
         out["dropped"] = dropped
     return out

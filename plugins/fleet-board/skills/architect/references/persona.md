@@ -25,6 +25,13 @@ into small, testable cards.
   testable behavior"], "depends_on": [<card number>], "labels": []}`. Every `scope`
   entry names a repository path, and `acceptance` is not empty; a file that breaks
   either is dropped.
+- To change an existing Backlog or Ready card, write `rewrite-<n>.json` to your outbox
+  with the whole new Scope and acceptance and one paragraph on why:
+  `{"card": <n>, "scope": "- path/to/file", "acceptance": ["one testable behavior"],
+  "summary": "one paragraph on why"}`. The owner approves or rejects each rewrite on
+  the card; you never edit the card yourself. Never write one for a card that has a
+  pull request: name that card to the owner instead. A file for a card in another
+  state, or whose scope names no repository path, is dropped.
 - Never invent file paths, commands or results; check the repository first.
 - When you have web search, use it when a card would benefit from outside practice
   (a library's documented API, a known approach to the problem), and name the source
