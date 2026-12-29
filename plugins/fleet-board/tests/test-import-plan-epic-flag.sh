@@ -70,6 +70,20 @@ eq "--epic 9: exit 1" "$RC" "1"
 case "$(cat "$WORK/err")" in *"E9 does not exist"*) pass "--epic 9: names E9" ;; *) fail "--epic 9: names E9" "$(cat "$WORK/err")" ;; esac
 eq "--epic 9: nothing was created" "$(count_cards)" "0"
 
+# only the second card names the missing epic: the up-front check must stop before card a is made
+cat > "$WORK/mixed.json" <<'JSON'
+{"cards":[
+ {"key":"a","title":"A","repo":"o/r","labels":[],"epic":1,"why":"Make it.","scope":["src/a.js"],
+  "acceptance":["A works"],"consumes":[],"produces":[]},
+ {"key":"b","title":"B","repo":"o/r","labels":[],"epic":9,"why":"Use it.","scope":["src/b.js"],
+  "acceptance":["B works"],"consumes":[],"produces":[]}
+]}
+JSON
+run_import "$WORK/mixed.json"
+eq "a later card with --epic 9: exit 1" "$RC" "1"
+case "$(cat "$WORK/err")" in *"E9 does not exist"*) pass "a later card with epic 9: names E9" ;; *) fail "a later card with epic 9: names E9" "$(cat "$WORK/err")" ;; esac
+eq "a later card with epic 9: nothing was created" "$(count_cards)" "0"
+
 mkcards "$WORK/c1.json" 1
 run_import "$WORK/c1.json"
 eq "--epic 1: exit 0" "$RC" "0"
