@@ -109,6 +109,34 @@ touches "a closed epic is left out" '[{"epic":3,"paths":["src/a.js"]}]'
 run "$R" relations 2
 eq "a closed epic has no relations" "$RC $OUT" '0 {"touches":[],"waits_on":[],"waited_on_by":[]}'
 
+run "$R" set-state 2 open
+card 31 done 3 ""
+
+card 11 ready 1 ./
+card 21 ready 2 src/a.js
+touches "a Scope of ./ is the whole repository and touches any path in it" '[{"epic":2,"paths":["src/a.js"]}]'
+card 21 ready 2 src/a.js '{"repo":"o/other"}'
+card 22 done 2 ""
+touches "a Scope of ./ stays inside its own repository" '[]'
+card 21 ready 2 ./
+touches "two whole-repository Scopes touch at ./" '[{"epic":2,"paths":["./"]}]'
+card 11 ready 1 "" '{"body":"## Scope\n- `./`\n- `lib/z.js`\n"}'
+card 21 ready 2 src/a.js
+touches "./ beside another path is dropped, as the scheduler does" '[]'
+
+# one damaged card must not take the relations, or the page's list, down with it
+card 11 ready 1 src/a.js
+card 21 ready 2 src/a.js
+for x in '{"body":5}' '{"body":["x"]}' '{"repo":7}' '{"blocked_by":3}' '{"blocked_by":[{"a":1},21]}' '{"comments":"x"}'; do
+  card 22 ready 2 "" "$x"
+  touches "a damaged card does not stop the others: $x" '[{"epic":2,"paths":["src/a.js"]}]'
+  run "$R" list
+  eq "a damaged card does not stop the list: $x" "$RC $(jq length <<<"$OUT")" "0 3"
+done
+card 12 blocked 1 "" '{"body":5,"comments":["x",{"body":7},{"body":"Waiting for a person: decide"}]}'
+run "$R" report 1
+eq "report reads past a damaged card and damaged comments" "$RC $(section Blocked)" "0 - C12 card 12: decide"
+
 # --- relations: waits_on, waited_on_by -----------------------------------------
 mkrepo wait
 card 11 ready 1 "" '{"blocked_by":[12,21,40]}'
