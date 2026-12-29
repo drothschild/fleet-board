@@ -207,6 +207,18 @@ api POST "/api/architect/$C1/design/$PB/approve" '{}'
 check "approve answers 409" "$LAST_CODE" 409
 check "design_rev is unchanged" "$(epicq .design_rev 1)" "$REV_BEFORE"
 
+echo "Case: approving a rejected proposal whose base revision is current"
+offer "$C1" "design.md:$(printf 'Proposal C\n')"
+PC="$(lastturn | jq -r .design_proposal)"
+api POST "/api/architect/$C1/design/$PC/reject" '{}'
+check "reject of the current-base proposal answers 200" "$LAST_CODE" 200
+SETTLED_C="$(cat "$B/epics/1/design.md")"
+api POST "/api/architect/$C1/design/$PC/approve" '{}'
+check "approve answers 409" "$LAST_CODE" 409
+check "the error names the status" "$(jq -r .error "$BODY_FILE")" "design proposal $PC is already rejected"
+check "design.md is unchanged" "$(cat "$B/epics/1/design.md")" "$SETTLED_C"
+check "design_rev is unchanged" "$(epicq .design_rev 1)" "$REV_BEFORE"
+
 echo "Case: the chat draws Approve and Reject"
 command -v node >/dev/null 2>&1 || { echo "skipped: node not on PATH"; echo "passed: $PASS failed: $FAIL"; [ "$FAIL" -eq 0 ]; exit; }
 DRIVER="$TMP/driver.js"
