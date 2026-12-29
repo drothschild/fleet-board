@@ -8,7 +8,7 @@
 #
 # Epics: with epics.record true and <board.dir>/epics present, every card epic.sh pending lists (a Done child
 # of an epic with a pr_url and no log line) gets one more row, action record_epic, reason "merged child of
-# E<id> is not recorded", state done and epic <id>, in the plan, --candidates and --candidates --card <n>
+# E<id> is not recorded", state done, epic <id> and pr_url, in the plan, --candidates and --candidates --card <n>
 # (only that card's). epic.sh pending runs at most once per plan and never in --settle-merge; a failure plans
 # nothing for epics and adds one warning. No Done column is listed and no Done card's note is read for it.
 #
@@ -1728,7 +1728,7 @@ jq -s -c --slurpfile actual_scope "$SCOPE_FILE" --slurpfile version_scope "$VERS
             needs_human_qa:$card.needs_human_qa,comment_needed:$card.comment_needed,lint:$card.lint,
             lint_marker:$card.lint_marker,ignored_checks:$card.ignored_checks,retry_after:$card.retry_after,
             red_checks:$card.red_checks,pass:$card.pass}
-           + (if $card.epic != null then {epic:$card.epic} else {} end)]}
+           + (if $card.epic != null then {epic:$card.epic,pr_url:$card.pr_url} else {} end)]}
      else
   {dispatchable: (($settle | not) and ($pre == "") and any($cards[];
         (.action != "skip" and .action != "wait" and .action != "file_pending" and .action != "skip_no_acceptance" and .action != "skip_card_lint")
