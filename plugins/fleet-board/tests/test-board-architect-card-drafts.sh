@@ -209,6 +209,7 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
     let data;
     if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
     else if (url === "/api/architect" && opts.method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {running: true};
     else if (url === "/api/architect/c1") data = {running: false, turns: [
       {role: "user", text: "hi"},
       {role: "assistant", text: "here", drafts: [draft("d1", null, "Open draft"), draft("d2", 41, "Made draft")], dropped: []}]};
