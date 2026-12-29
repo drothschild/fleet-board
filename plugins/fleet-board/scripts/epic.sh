@@ -43,7 +43,8 @@
 # relations by id. Only children that are not done or wont_do count. Two epics touch when a
 # child of each, in the same repository, names overlapping Scope paths (tick-plan.sh's rule: a
 # directory covers its descendants), after every path supervisor.scope_ignore matches is
-# dropped; paths holds the narrower path of each overlap. waits_on: this epic's children whose
+# dropped; paths holds the narrower path of each overlap. A Scope of only ./ is the whole
+# repository. A card field of the wrong type reads as an empty one. waits_on: this epic's children whose
 # blocked_by names a card (on) of another open epic that is not done; waited_on_by is the same
 # from the other side. A closed epic has no relations.
 # report prints the epic as markdown, from the stored record alone: title, effective state,
@@ -201,30 +202,39 @@ epics_relations() {
   [ -e "$1" ] || set -- /dev/null
   jq -s -c --argjson open "$open" --argjson cfg "$FLEET_CFG" "$(cat "$FB_SCRIPTS/path-glob.jq")"'
     def scope_paths($b): '"$FB_SCOPE_JQ"';
-    # tick-plan.sh overlap, giving the narrower of the two paths
-    def shared($a; $b):
-      if $a == $b or ($a | startswith($b + "/")) then $a
-      elif ($b | startswith($a + "/")) then $b
-      else empty end;
-    ($cfg.supervisor.scope_ignore // []) as $ign
+    # a path and every directory above it, "" (the whole repository) included
+    def covers: split("/") as $s | range(0; ($s | length) + 1) as $n | $s[:$n] | join("/");
+    [($cfg.supervisor.scope_ignore // [])[] | "\\A(?:" + pg_regex + ")\\z"] as $ign
     | [.[] | select(type == "object")] as $cards
     | ($cards | map({key: (.number | tostring), value: {state, epic}}) | from_entries) as $by
     | ($open | map(.id)) as $ids
     | [$cards[] | select(.epic as $e | $ids | index($e))
        | select(.state != "done" and .state != "wont_do")] | sort_by(.number)
-    # pg_drop keeps a list whose every path is ignored; here such a card names nothing
-    | map({number, epic, blocked_by: (.blocked_by // []),
-           repo: ((.repo // $cfg.board.repo // "") | ascii_downcase),
-           paths: [scope_paths(.body // "")[] | select(pg_match($ign) | not) | pg_clean | select(. != "")]}) as $live
+    # A field of the wrong type (a card edited by hand) reads as an empty one: one bad card must
+    # not hide every epic. A Scope of only ./ is the whole repository, "" here; beside a real path
+    # it is dropped (scopes.drop_blank). pg_drop keeps a list whose every path is ignored; here
+    # such a card names nothing.
+    | map({number, epic, blocked_by: (.blocked_by | if type == "array" then . else [] end),
+           repo: ((.repo // $cfg.board.repo // "") | tostring | ascii_downcase),
+           paths: ([scope_paths(.body | strings // "")[] | pg_clean] | unique
+                   | if . == [""] then .
+                     else map(select(. != "" and (. as $p | any($ign[]; . as $r | $p | test($r)) | not))) end)}) as $live
+    # Each path is looked up under itself and every directory above it, so the work grows with the
+    # number of paths and not with its square. An overlap is kept from both sides, as the narrower path.
+    | ([$live[] | .repo as $r | .epic as $e | .paths[] | {key: ([$r, .] | tojson), path: ., repo: $r, epic: $e}] | unique) as $named
+    | ($named | group_by(.key) | map({key: .[0].key, value: map(.epic)}) | from_entries) as $at
+    | ([$named[] | . as $x | (.path | [covers] | unique[]) as $dir | ($at[[$x.repo, $dir] | tojson] // [])[]
+        | select(. != $x.epic) | {from: $x.epic, epic: ., path: $x.path}
+        | ., {from: .epic, epic: .from, path}]
+       | group_by(.from) | map({key: (.[0].from | tostring), value: .}) | from_entries) as $touch
     | [$live[] as $c | $c.blocked_by[] | . as $on | $by[$on | tostring]
        | select(. != null and .state != "done" and .epic != $c.epic)
        | select(.epic as $e | $ids | index($e))
        | {from: $c.epic, child: $c.number, to: .epic, on: $on}] as $waits
     | $open | map(.id as $id | {key: ($id | tostring), value: {
         title,
-        touches: ([$live[] | select(.epic == $id) as $a | $live[] | select(.epic != $id and .repo == $a.repo) as $b
-                   | $a.paths[] as $x | $b.paths[] as $y | {epic: $b.epic, path: shared($x; $y)}]
-                  | group_by(.epic) | map({epic: .[0].epic, paths: (map(.path) | unique)})),
+        touches: (($touch[$id | tostring] // []) | group_by(.epic)
+                  | map({epic: .[0].epic, paths: (map(if .path == "" then "./" else .path end) | unique)})),
         waits_on: [$waits[] | select(.from == $id) | {epic: .to, child, on}],
         waited_on_by: [$waits[] | select(.to == $id) | {epic: .from, child, on}]}})
     | from_entries' "$@"
