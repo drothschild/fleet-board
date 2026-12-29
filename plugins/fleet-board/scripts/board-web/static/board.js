@@ -2683,8 +2683,118 @@ function renderTurns() {
     if (rich) div.appendChild(md(text));
     else div.textContent = text;
     box.appendChild(div);
+    if (Array.isArray(t.drafts) && t.drafts.length) box.appendChild(renderDrafts(t));
+    if (Array.isArray(t.dropped) && t.dropped.length) {
+      const dropped = el("div", "pl-dropped");
+      for (const d of t.dropped) {
+        dropped.appendChild(el("div", "pl-dropped-item", "Not used: " + String(d.name) + " (" + String(d.reason) + ")"));
+      }
+      box.appendChild(dropped);
+    }
   }
   box.scrollTop = box.scrollHeight;
+}
+
+// A draft's editable fields: [key, label, kind]; list fields are one item a line (depends_on: numbers).
+const DRAFT_FIELD_ROWS = [["title", "Title", "line"], ["why", "Why", "text"], ["scope", "Scope", "lines"],
+  ["acceptance", "Acceptance", "lines"], ["depends_on", "Depends on", "numbers"], ["labels", "Labels", "words"]];
+
+function draftFieldValue(draft, key, kind) {
+  const v = draft[key];
+  if (kind === "lines") return (Array.isArray(v) ? v : []).join("\n");
+  if (kind === "numbers" || kind === "words") return (Array.isArray(v) ? v : []).join(", ");
+  return v === undefined || v === null ? "" : String(v);
+}
+
+function draftFieldParse(raw, kind) {
+  if (kind === "lines") return raw.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
+  if (kind === "words") return raw.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+  if (kind === "numbers") return raw.split(/[ ,]+/).filter(Boolean).map(Number);
+  return raw;
+}
+
+// renderDrafts(turn): one preview per draft (each field editable in place, a Backlog or Ready choice and a
+// Create button), and Create all when more than one is not created yet. A created draft is C<n> as a link.
+function renderDrafts(turn) {
+  const wrap = el("div", "pl-drafts");
+  const pending = turn.drafts.filter(function (d) { return typeof d.created !== "number"; });
+  for (const draft of turn.drafts) {
+    const card = el("div", "pl-draft-card");
+    card.dataset.draft = String(draft.draft_id);
+    if (typeof draft.created === "number") {
+      card.appendChild(epicLink("/cards/" + draft.created, "C" + draft.created, "pl-draft-link"));
+      card.appendChild(el("span", "pl-draft-title", " " + String(draft.title)));
+      wrap.appendChild(card);
+      continue;
+    }
+    for (const row of DRAFT_FIELD_ROWS) {
+      const label = el("label", "pl-draft-field");
+      label.appendChild(el("span", "pl-draft-label", row[1]));
+      const input = el(row[2] === "line" || row[2] === "numbers" || row[2] === "words" ? "input" : "textarea", "pl-draft-input");
+      input.value = draftFieldValue(draft, row[0], row[2]);
+      input.addEventListener("change", function () { editDraft(draft, row[0], draftFieldParse(input.value, row[2])); });
+      label.appendChild(input);
+      card.appendChild(label);
+    }
+    const state = el("select", "pl-draft-state");
+    for (const opt of [["backlog", "Backlog"], ["ready", "Ready"]]) {
+      const o = el("option", null, opt[1]);
+      o.value = opt[0];
+      state.appendChild(o);
+    }
+    state.value = "backlog";
+    card.appendChild(state);
+    card.appendChild(epicButton("Create", "pl-draft-create", function () { createDraft(draft, state.value); }));
+    wrap.appendChild(card);
+  }
+  if (pending.length > 1) {
+    const all = epicButton("Create all", "pl-draft-create-all", function () { createAllDrafts(turn); });
+    wrap.appendChild(all);
+  }
+  return wrap;
+}
+
+async function editDraft(draft, key, value) {
+  const pl = S.pl;
+  if (!pl || !pl.id) return;
+  const body = {};
+  body[key] = value;
+  const r = await writeApi("PATCH", "/api/architect/" + encodeURIComponent(pl.id) + "/drafts/" + encodeURIComponent(draft.draft_id), body);
+  if (S.pl !== pl) return;
+  if (!r.ok) {
+    showToast("The draft was not changed: " + errorText(r), "error");
+    return;
+  }
+  draft[key] = value;
+}
+
+async function refreshPlannerTurns(pl) {
+  const r = await writeApi("GET", "/api/architect/" + encodeURIComponent(pl.id));
+  if (S.pl !== pl || !r.ok || !Array.isArray(r.data.turns)) return;
+  pl.turns = r.data.turns.filter(function (t) { return t && typeof t === "object"; });
+  renderTurns();
+}
+
+async function createDraft(draft, state) {
+  const pl = S.pl;
+  if (!pl || !pl.id) return;
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/drafts/" + encodeURIComponent(draft.draft_id) + "/create", { state: state });
+  if (S.pl !== pl) return;
+  if (!r.ok) {
+    showToast("The card was not created: " + errorText(r), "error");
+    return;
+  }
+  await refreshPlannerTurns(pl);
+}
+
+async function createAllDrafts(turn) {
+  const pl = S.pl;
+  if (!pl || !pl.id) return;
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/drafts/create-all", { state: "backlog" });
+  if (S.pl !== pl) return;
+  if (!r.ok) showToast("The cards were not created: " + errorText(r), "error");
+  else if (r.data.failed) showToast("Stopped at " + r.data.failed.draft_id + ": " + r.data.failed.error, "error");
+  await refreshPlannerTurns(pl);
 }
 
 // setPlannerBusy(busy): the input and Send are off while a reply is running.
