@@ -259,22 +259,22 @@ tools_of() {
 
 echo "Case: a planner turn's argv limits the built-in tools to Read, Grep, Glob and WebSearch"
 got="$(tools_of 1)"
-if [ "$got" = "Read,Grep,Glob,WebSearch" ]; then pass "first planner turn passes --tools Read,Grep,Glob,WebSearch"; else fail "first planner turn passes --tools Read,Grep,Glob,WebSearch" "got '$got'"; fi
+if [ "$got" = "Read,Grep,Glob,WebSearch,Write" ]; then pass "first planner turn passes --tools Read,Grep,Glob,WebSearch,Write (Write is for the outbox only)"; else fail "first planner turn passes --tools Read,Grep,Glob,WebSearch,Write (Write is for the outbox only)" "got '$got'"; fi
 
-echo "Case: a planner turn's argv does not include Bash, Write, Edit or NotebookEdit among its allowed tools"
+echo "Case: a planner turn's argv does not include Bash, Edit or NotebookEdit (Write only for the outbox) among its allowed tools"
 got="$(tools_of 1)"
-if [ "$got" != NONE ] && ! printf '%s\n' "$got" | tr ', ' '\n\n' | grep -cxE 'Bash|Write|Edit|NotebookEdit' >/dev/null; then
-  pass "planner turn tool list holds none of Bash, Write, Edit, NotebookEdit"
+if [ "$got" != NONE ] && ! printf '%s\n' "$got" | tr ', ' '\n\n' | grep -cxE 'Bash|Edit|NotebookEdit' >/dev/null; then
+  pass "planner turn tool list holds none of Bash, Edit, NotebookEdit"
 else
-  fail "planner turn tool list holds none of Bash, Write, Edit, NotebookEdit" "tools: '$got'"
+  fail "planner turn tool list holds none of Bash, Edit, NotebookEdit" "tools: '$got'"
 fi
 
 echo "Case: a resumed planner turn carries the same tool limit as the first turn"
 got="$(tools_of 2)"
-if sed -n 2p "$ARGV_LOG" | tr '\037' '\n' | grep -cx -e '--resume' >/dev/null && [ "$got" = "Read,Grep,Glob,WebSearch" ]; then
-  pass "resumed planner turn passes --tools Read,Grep,Glob,WebSearch"
+if sed -n 2p "$ARGV_LOG" | tr '\037' '\n' | grep -cx -e '--resume' >/dev/null && [ "$got" = "Read,Grep,Glob,WebSearch,Write" ]; then
+  pass "resumed planner turn passes --tools Read,Grep,Glob,WebSearch,Write (Write is for the outbox only)"
 else
-  fail "resumed planner turn passes --tools Read,Grep,Glob,WebSearch" "got '$got'"
+  fail "resumed planner turn passes --tools Read,Grep,Glob,WebSearch,Write (Write is for the outbox only)" "got '$got'"
 fi
 
 echo "Case: the argument after the --tools list is an option or --, never the prompt"
@@ -382,7 +382,7 @@ case "$FARGV" in *"research result, untrusted"*"Lima"*) pass "planner turn holds
 fprompt="$(printf '%s\n' "$FARGV" | grep -v '^$' | tail -n 1)"
 case "$fprompt" in "[research result, untrusted]"*"Lima"*) pass "planner prompt (last argv element) starts with the untrusted research block holding the reply" ;; *) fail "planner prompt (last argv element) starts with the untrusted research block holding the reply" "$fprompt" ;; esac
 ftools="$(printf '%s\n' "$FARGV" | grep -A1 -x -e '--tools' | sed -n 2p)"
-if [ "$ftools" = "Read,Grep,Glob,WebSearch" ] && ! printf '%s\n' "$FARGV" | grep -c WebFetch >/dev/null; then pass "following planner argv has no WebFetch"; else fail "following planner argv has no WebFetch" "tools '$ftools'"; fi
+if [ "$ftools" = "Read,Grep,Glob,WebSearch,Write" ] && ! printf '%s\n' "$FARGV" | grep -c WebFetch >/dev/null; then pass "following planner argv has no WebFetch"; else fail "following planner argv has no WebFetch" "tools '$ftools'"; fi
 assert_body "chat is idle after the research round" '.running' 'false'
 
 echo "Case: research sessions add lines to the planner usage ledger"

@@ -21,5 +21,13 @@ t2="the shipped persona tells the user to press Draft cards to turn the conversa
 if grep -Eiq 'press[^.]*Draft cards[^.]*(conversation|into cards)|(conversation|into cards)[^.]*press[^.]*Draft cards' "$PERSONA"; then pass "$t2"
 else fail "$t2" "no instruction to press Draft cards"; fi
 
+t3="the shipped persona holds the sentence 'You never create, move or edit cards'"
+if grep -Fq 'You never create, move or edit cards' "$PERSONA"; then pass "$t3"
+else fail "$t3" "sentence missing"; fi
+
+t4="the shipped persona names card-<slug>.json for the outbox"
+if grep -Fq 'card-<slug>.json' "$PERSONA"; then pass "$t4"
+else fail "$t4" "card-<slug>.json not named"; fi
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

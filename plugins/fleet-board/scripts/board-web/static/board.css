@@ -1203,3 +1203,12 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .pl-list { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 6px; }
 .pl-list:empty { display: none; }
 .pl-list-item { max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* drafts the Architect left in its outbox */
+.pl-drafts { display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
+.pl-draft-card { border: 1px solid var(--border, #ccc); border-radius: 6px; padding: 8px; background: var(--panel); display: flex; flex-direction: column; gap: 4px; }
+.pl-draft-field { display: flex; flex-direction: column; font-size: 12px; }
+.pl-draft-input { font: inherit; width: 100%; box-sizing: border-box; }
+.pl-draft-all { display: flex; gap: 8px; align-items: center; }
+.pl-draft-link { font-weight: 600; }
+.pl-dropped { font-size: 12px; opacity: .75; align-self: flex-start; }

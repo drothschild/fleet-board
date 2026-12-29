@@ -1211,6 +1211,8 @@ def transcript_prompt(turns: list, prompt: str) -> str:
             lines.append("User: %s" % t.get("text"))
         elif t.get("role") == "assistant":
             lines.append("Architect: %s" % t.get("text"))
+        elif t.get("role") == "system" and str(t.get("text", "")).startswith("Created C"):
+            lines.append("Board: %s" % t.get("text"))
     return "Earlier in this conversation:\n%s\n\n%s" % ("\n\n".join(lines), prompt)
 
 
@@ -1231,7 +1233,8 @@ def finish_planner_turn(id: str, pdir: Path, proc, out_path: Path, err_path: Pat
                     meta = read_json_file(pdir / "meta.json") or {}
                     meta.pop("session_id", None)
                     persona, _warn = resolve_persona(APP["root"], cfg)
-                    argv = planner_claude_argv(cfg, persona, meta, transcript_prompt(turns[:-1], prompt))
+                    argv = planner_claude_argv(cfg, persona, meta, transcript_prompt(turns[:-1], prompt),
+                                               prepare_outbox(pdir))
                     out_path, err_path = pdir / ("reply-%d-new.jsonl" % len(turns)), pdir / ("reply-%d-new.err" % len(turns))
                     ofd = os.open(str(out_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                     efd = os.open(str(err_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1252,7 +1255,7 @@ def finish_planner_turn(id: str, pdir: Path, proc, out_path: Path, err_path: Pat
         question = research_question(reply) if rc == 0 and rounds < RESEARCH_MAX_ROUNDS else None
         with _PLANNER_LOCK:
             turns = read_turns(pdir)
-            turns.append({"role": "assistant", "text": reply})
+            turns.append(dict({"role": "assistant", "text": reply}, **collect_outbox(pdir)))
             write_private_atomic(pdir / "transcript.json", json.dumps(turns))
             sid = session_id_of(out_path)
             touch_meta(pdir, **({"session_id": sid} if sid else {}))
@@ -1275,7 +1278,7 @@ def finish_planner_turn(id: str, pdir: Path, proc, out_path: Path, err_path: Pat
                 write_private_atomic(pdir / "transcript.json", json.dumps(turns))
                 meta = read_json_file(pdir / "meta.json") or {}
                 persona, _warn = resolve_persona(APP["root"], cfg)
-                argv = planner_claude_argv(cfg, persona, meta, text)
+                argv = planner_claude_argv(cfg, persona, meta, text, prepare_outbox(pdir))
                 out_path, err_path = pdir / ("reply-%d.jsonl" % len(turns)), pdir / ("reply-%d.err" % len(turns))
                 started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 ofd = os.open(str(out_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -1301,8 +1304,24 @@ PLANNER_DENY_READS = (
 )
 
 
-def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str) -> list:
-    """The claude argv of one planner turn (a first turn, or a resumed one when meta holds a session id)."""
+def prepare_outbox(pdir: Path):
+    """Makes the conversation's outbox folder and returns its resolved path; None when the path holds a character
+    a permission rule reads specially (the turn then gets no outbox rather than a loosened rule)."""
+    box = pdir / "outbox"
+    try:
+        box.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(str(box), 0o700)
+    except OSError:
+        return None
+    real = os.path.realpath(str(box))
+    if re.search(r"[ *()]", real) or re.search(r"[ *()]", str(box)):
+        return None
+    return real
+
+
+def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str, outbox=None) -> list:
+    """The claude argv of one planner turn (a first turn, or a resumed one when meta holds a session id).
+    outbox is the resolved outbox path: the turn may then write files there and nowhere else."""
     argv = [
         os.environ.get("FLEET_BOARD_CLAUDE") or "claude", "-p",
         "--output-format", "stream-json", "--verbose",
@@ -1313,12 +1332,16 @@ def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str) -> lis
         # after each so the prompt is not read as a tool name
         # WebSearch lets it research practice for a card. No WebFetch: with Read it would be a way to send
         # what it reads to a URL a web page names. It still cannot write or run anything.
-        "--tools", "Read,Grep,Glob,WebSearch",
+        "--tools", "Read,Grep,Glob,WebSearch" + (",Write" if outbox else ""),
         "--allowedTools", "WebSearch",
         "--disallowedTools", ",".join(PLANNER_DENY_READS),
         "--max-turns", str((cfg.get("limits") or {}).get("max_turns") or 200),
-        "--append-system-prompt", persona,
     ]
+    if outbox:
+        # file writes are checked against Edit(path) rules; the Write rule is named too. Only the outbox.
+        # A later option follows the variadic list, so the prompt is never read as a tool name.
+        argv += ["--allowedTools", "Write(//%s/**)" % outbox.strip("/"), "Edit(//%s/**)" % outbox.strip("/")]
+    argv += ["--append-system-prompt", persona]
     model = (cfg.get("architect") or {}).get("model")
     if model:
         argv += ["--model", str(model)]
@@ -1344,6 +1367,9 @@ def send_planner_message(id: str, text: str):
             block = epic_context(meta["epic"])
             if block is not None:
                 prompt += "Epic context (JSON):\n%s\n\n" % json.dumps(block)
+        events = created_lines_since_reply(read_turns(pdir))
+        if events:
+            prompt += "Board events since your last reply:\n%s\n\n" % "\n".join(events)
         prompt += "User:\n%s" % text
         n = len(read_turns(pdir))
         reply_path = pdir / ("reply-%d.txt" % n)
@@ -1364,7 +1390,7 @@ def send_planner_message(id: str, text: str):
                     argv += ["-m", str(model)]
                 argv += ["-c", "developer_instructions=" + persona, "-o", str(reply_path), prompt]
         else:
-            argv = planner_claude_argv(cfg, persona, meta, prompt)
+            argv = planner_claude_argv(cfg, persona, meta, prompt, prepare_outbox(pdir))
         out_path, err_path = pdir / ("reply-%d.jsonl" % n), pdir / ("reply-%d.err" % n)
         started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
@@ -1507,7 +1533,269 @@ def open_epic_conversation(id: str) -> str:
 def planner_status(id: str) -> dict:
     pdir = planner_dir(id)
     with _PLANNER_LOCK:
-        return {"id": id, "turns": read_turns(pdir), "running": id in _PLANNER_BUSY}
+        drafts = {d["draft_id"]: d for d in read_drafts(pdir)}
+        turns = []
+        for t in read_turns(pdir):
+            if isinstance(t, dict) and isinstance(t.get("drafts"), list):
+                t = dict(t, drafts=[drafts[i] for i in t["drafts"] if i in drafts])
+            turns.append(t)
+        return {"id": id, "turns": turns, "running": id in _PLANNER_BUSY}
+
+
+
+# --- the outbox and card drafts -------------------------------------------------
+
+OUTBOX_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+OUTBOX_CARD_RE = re.compile(r"^card-.+\.json$")
+OUTBOX_MAX_BYTES = 2 * 1024 * 1024
+OUTBOX_MAX_FILES = 20
+DRAFT_FIELDS = ("title", "why", "scope", "acceptance", "depends_on", "labels")
+_DRAFT_LOCK = threading.RLock()  # one draft create at a time
+
+
+def read_drafts(pdir: Path) -> list:
+    drafts = read_json_file(pdir / "drafts.json")
+    if not isinstance(drafts, list):
+        return []
+    return [d for d in drafts if isinstance(d, dict) and isinstance(d.get("draft_id"), str)]
+
+
+def write_drafts(pdir: Path, drafts: list):
+    write_private_atomic(pdir / "drafts.json", json.dumps(drafts))
+
+
+def clean_draft_fields(src: dict, require_all: bool) -> dict:
+    """The validated draft fields of src; raises ValueError with the reason. require_all: a file from the outbox
+    (title, scope and acceptance must be there); otherwise a partial edit."""
+    out = {}
+    for key in DRAFT_FIELDS:
+        if key not in src:
+            if require_all and key in ("title", "scope", "acceptance"):
+                raise ValueError("%s is missing" % key)
+            continue
+        v = src[key]
+        if key in ("title", "why"):
+            if not isinstance(v, str):
+                raise ValueError("%s must be a string" % key)
+            if key == "title" and not v.strip():
+                raise ValueError("title is empty")
+            out[key] = v.strip() if key == "title" else v
+        elif key == "depends_on":
+            if not isinstance(v, list) or not all(is_int(x) and x > 0 for x in v):
+                raise ValueError("depends_on must be a list of card numbers")
+            out[key] = v
+        else:
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise ValueError("%s must be a list of strings" % key)
+            out[key] = v
+    if "acceptance" in out:
+        out["acceptance"] = [a.strip() for a in out["acceptance"] if a.strip()]
+        if not out["acceptance"]:
+            raise ValueError("acceptance is empty")
+    return out
+
+
+def draft_body(draft: dict) -> str:
+    return "## Why\n%s\n\n## Scope\n%s" % (draft.get("why") or "", "\n".join("- " + s for s in draft.get("scope") or []))
+
+
+def outbox_card(raw: bytes):
+    """(fields, reason): the draft fields of a card-*.json file, or the reason it is refused."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "not valid JSON"
+    if not isinstance(data, dict):
+        return None, "not a JSON object"
+    try:
+        fields = clean_draft_fields(data, True)
+    except ValueError as exc:
+        return None, str(exc)
+    if not scope_paths(draft_body(fields)):
+        return None, "Scope names no repository path"
+    fields.setdefault("why", "")
+    fields.setdefault("depends_on", [])
+    fields.setdefault("labels", [])
+    return fields, None
+
+
+def file_kind(st):
+    return {0o120000: "link", 0o040000: "dir", 0o100000: "file"}.get(st.st_mode & 0o170000, "other")
+
+
+def collect_outbox(pdir: Path) -> dict:
+    """Takes the files in the conversation's outbox when a turn ends and empties it. Returns the keys the turn
+    gains: drafts (ids) and dropped ({name, reason}), each only when not empty."""
+    box = pdir / "outbox"
+    drafts, dropped = [], []
+    try:
+        if box.is_symlink() or not box.is_dir():
+            return {}
+        names = sorted(os.listdir(str(box)))
+    except OSError:
+        return {}
+    with _PLANNER_LOCK:
+        stored = read_drafts(pdir)
+        taken = 0
+        for name in names:
+            path = box / name
+            reason, raw = None, None
+            try:
+                st = os.lstat(str(path))
+                kind = file_kind(st)
+                if kind == "link":
+                    reason = "a symbolic link"
+                elif kind == "dir":
+                    reason = "a folder"
+                elif kind != "file":
+                    reason = "not a regular file"
+                elif not OUTBOX_NAME_RE.match(name):
+                    reason = "name is not allowed"
+                elif taken >= OUTBOX_MAX_FILES:
+                    reason = "more than %d files in a turn" % OUTBOX_MAX_FILES
+                elif st.st_size > OUTBOX_MAX_BYTES:
+                    reason = "larger than 2 MiB"
+                elif not OUTBOX_CARD_RE.match(name):
+                    reason = "not a kind the board accepts"
+                else:
+                    taken += 1
+                    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                    with os.fdopen(fd, "rb") as f:
+                        raw = f.read(OUTBOX_MAX_BYTES + 1)
+                    if len(raw) > OUTBOX_MAX_BYTES:
+                        reason, raw = "larger than 2 MiB", None
+            except OSError as exc:
+                reason = "cannot be read: %s" % exc.strerror
+            if reason is None and raw is not None:
+                fields, reason = outbox_card(raw)
+                if reason is None:
+                    nums = [int(d["draft_id"][1:]) for d in stored if re.fullmatch(r"d[0-9]+", d["draft_id"])]
+                    draft = dict({"draft_id": "d%d" % (max(nums, default=0) + 1)}, **fields)
+                    draft["created"] = None
+                    stored.append(draft)
+                    drafts.append(draft["draft_id"])
+            if reason is not None:
+                dropped.append({"name": name, "reason": reason})
+            try:
+                if os.path.isdir(str(path)) and not os.path.islink(str(path)):
+                    shutil.rmtree(str(path), ignore_errors=True)
+                else:
+                    os.unlink(str(path))
+            except OSError:
+                pass
+        if drafts:
+            write_drafts(pdir, stored)
+    out = {}
+    if drafts:
+        out["drafts"] = drafts
+    if dropped:
+        out["dropped"] = dropped
+    return out
+
+
+def created_lines_since_reply(turns: list) -> list:
+    """The `Created C<n>: <title>` system lines after the last assistant turn: what the next prompt tells the Architect."""
+    lines = []
+    for t in turns:
+        if not isinstance(t, dict):
+            continue
+        if t.get("role") == "assistant":
+            lines = []
+        elif t.get("role") == "system" and str(t.get("text", "")).startswith("Created C"):
+            lines.append(str(t["text"]))
+    return lines
+
+
+def edit_draft(id: str, draft_id: str, body: dict) -> dict:
+    pdir = planner_dir(id)
+    unknown = [k for k in body if k not in DRAFT_FIELDS]
+    if unknown:
+        raise ApiError(400, "cannot edit: %s" % ", ".join(sorted(unknown)))
+    try:
+        fields = clean_draft_fields(body, False)
+    except ValueError as exc:
+        raise ApiError(400, str(exc))
+    with _PLANNER_LOCK:
+        drafts = read_drafts(pdir)
+        draft = next((d for d in drafts if d["draft_id"] == draft_id), None)
+        if draft is None:
+            raise ApiError(404, "draft %s not found" % draft_id)
+        if is_int(draft.get("created")):
+            raise ApiError(409, "draft %s is already created as C%d" % (draft_id, draft["created"]))
+        draft.update(fields)
+        write_drafts(pdir, drafts)
+        return draft
+
+
+def create_draft(id: str, draft_id: str, state) -> dict:
+    """Creates the card a draft describes; a draft already created returns its first number."""
+    if state not in ("backlog", "ready"):
+        raise ApiError(400, "state must be backlog or ready")
+    pdir = planner_dir(id)
+    with _DRAFT_LOCK:
+        with _PLANNER_LOCK:
+            draft = next((d for d in read_drafts(pdir) if d["draft_id"] == draft_id), None)
+            meta = read_json_file(pdir / "meta.json") or {}
+        if draft is None:
+            raise ApiError(404, "draft %s not found" % draft_id)
+        if is_int(draft.get("created")):
+            return {"number": draft["created"], "draft": draft}
+        body = draft_body(draft)
+        if not scope_paths(body):
+            raise ApiError(409, "Scope names no repository path")
+        acceptance = [a for a in draft.get("acceptance") or [] if isinstance(a, str)]
+        lint_path = temp_text(body + "\n\n## Acceptance\n" + "".join("- %s\n" % a for a in acceptance))
+        try:
+            rc, out, err = run_script(APP["root"], ["bash", script("card-lint.sh"), "--body-file", lint_path])
+        finally:
+            os.unlink(lint_path)
+        if rc != 0:
+            raise ApiError(409, out.strip() or err.strip() or "card-lint.sh exited %d" % rc)
+        paths = [temp_text(body), temp_text("".join("- %s\n" % a for a in acceptance))]
+        try:
+            argv = ["bash", script("board-create.sh"), draft["title"], paths[0], "--state", state,
+                    "--acceptance-file", paths[1]]
+            if is_int(meta.get("epic")) and meta["epic"] > 0:
+                argv += ["--epic", str(meta["epic"])]
+            for label in draft.get("labels") or []:
+                argv += ["--label", label]
+            for b in draft.get("depends_on") or []:
+                argv += ["--blocked-by", str(b)]
+            try:
+                number = json.loads(board_write(argv))["number"]
+            except (ValueError, KeyError, TypeError):
+                raise ApiError(409, "board-create.sh did not report a card number")
+        finally:
+            for path in paths:
+                os.unlink(path)
+        with _PLANNER_LOCK:
+            drafts = read_drafts(pdir)
+            for d in drafts:
+                if d["draft_id"] == draft_id:
+                    d["created"] = number
+                    draft = d
+            write_drafts(pdir, drafts)
+            turns = read_turns(pdir)
+            turns.append({"role": "system", "text": "Created C%d: %s" % (number, draft["title"])})
+            write_private_atomic(pdir / "transcript.json", json.dumps(turns))
+        return {"number": number, "draft": draft}
+
+
+def create_all_drafts(id: str, state) -> dict:
+    """Creates each draft not yet created, in order; stops at the first failure and reports both."""
+    if state not in ("backlog", "ready"):
+        raise ApiError(400, "state must be backlog or ready")
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        todo = [d["draft_id"] for d in read_drafts(pdir) if not is_int(d.get("created"))]
+    created = []
+    for did in todo:
+        try:
+            r = create_draft(id, did, state)
+        except ApiError as exc:
+            return {"created": created, "failed": {"draft_id": did, "error": exc.msg}}
+        created.append({"draft_id": did, "number": r["number"]})
+    return {"created": created, "failed": None}
 
 
 def ctx():
@@ -2597,6 +2885,18 @@ def get_planner(params, body):
     return 200, planner_status(params["id"])
 
 
+def edit_draft_route(params, body):
+    return 200, edit_draft(params["id"], params["draft"], body)
+
+
+def create_draft_route(params, body):
+    return 200, create_draft(params["id"], params["draft"], body.get("state"))
+
+
+def create_all_drafts_route(params, body):
+    return 200, create_all_drafts(params["id"], body.get("state"))
+
+
 def post_planner_draft(params, body):
     return 200, {"import_id": draft_planner(params["id"])}
 
@@ -2808,6 +3108,9 @@ ROUTES = [
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/delete", delete_planner_route),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/messages", post_planner_message),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/draft", post_planner_draft),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/create-all", create_all_drafts_route),
+    ("PATCH", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)", edit_draft_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)/create", create_draft_route),
     ("GET", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_planner),
     ("POST", r"/api/import", post_import),
     ("GET", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_import),

@@ -2683,8 +2683,159 @@ function renderTurns() {
     if (rich) div.appendChild(md(text));
     else div.textContent = text;
     box.appendChild(div);
+    if (Array.isArray(t.drafts) && t.drafts.length) box.appendChild(renderDrafts(t));
+    if (Array.isArray(t.dropped) && t.dropped.length) {
+      const dropped = el("div", "pl-dropped");
+      for (const d of t.dropped) {
+        dropped.appendChild(el("div", "pl-dropped-item", "Not used: " + String(d.name) + " (" + String(d.reason) + ")"));
+      }
+      box.appendChild(dropped);
+    }
   }
   box.scrollTop = box.scrollHeight;
+}
+
+// A draft's editable fields: [key, label, kind]; list fields are one item a line (depends_on: numbers).
+const DRAFT_FIELD_ROWS = [["title", "Title", "line"], ["why", "Why", "text"], ["scope", "Scope", "lines"],
+  ["acceptance", "Acceptance", "lines"], ["depends_on", "Depends on", "numbers"], ["labels", "Labels", "words"]];
+
+function draftFieldValue(draft, key, kind) {
+  const v = draft[key];
+  if (kind === "lines") return (Array.isArray(v) ? v : []).join("\n");
+  if (kind === "numbers" || kind === "words") return (Array.isArray(v) ? v : []).join(", ");
+  return v === undefined || v === null ? "" : String(v);
+}
+
+function draftFieldParse(raw, kind) {
+  if (kind === "lines") return raw.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
+  if (kind === "words") return raw.split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+  if (kind === "numbers") return raw.split(/[ ,]+/).filter(Boolean).map(Number);
+  return raw;
+}
+
+// renderDrafts(turn): one preview per draft (each field editable in place, a Backlog or Ready choice and a
+// Create button), and Create all when more than one is not created yet. A created draft is C<n> as a link.
+function renderDrafts(turn) {
+  const wrap = el("div", "pl-drafts");
+  const pending = turn.drafts.filter(function (d) { return typeof d.created !== "number"; });
+  const states = [];
+  for (const draft of turn.drafts) {
+    const card = el("div", "pl-draft-card");
+    card.dataset.draft = String(draft.draft_id);
+    if (typeof draft.created === "number") {
+      card.appendChild(epicLink("/cards/" + draft.created, "C" + draft.created, "pl-draft-link"));
+      card.appendChild(el("span", "pl-draft-title", " " + String(draft.title)));
+      wrap.appendChild(card);
+      continue;
+    }
+    for (const row of DRAFT_FIELD_ROWS) {
+      const label = el("label", "pl-draft-field");
+      label.appendChild(el("span", "pl-draft-label", row[1]));
+      const input = el(row[2] === "line" || row[2] === "numbers" || row[2] === "words" ? "input" : "textarea", "pl-draft-input");
+      input.value = draftFieldValue(draft, row[0], row[2]);
+      input.addEventListener("change", function () { editDraft(draft, row[0], draftFieldParse(input.value, row[2])); });
+      label.appendChild(input);
+      card.appendChild(label);
+    }
+    // the inputs are drawn from the stored draft, so a refused edit is no longer on show
+    if (S.pl && S.pl.edits && S.pl.edits[draft.draft_id] && S.pl.edits[draft.draft_id].settled) delete S.pl.edits[draft.draft_id];
+    const state = draftStateSelect("pl-draft-state");
+    states.push(state);
+    card.appendChild(state);
+    card.appendChild(epicButton("Create", "pl-draft-create", function () { createDraft(draft, state.value); }));
+    wrap.appendChild(card);
+  }
+  if (pending.length > 1) {
+    // one state for all of them: choosing it sets each draft's own choice too, so the page shows what is sent
+    const allState = draftStateSelect("pl-draft-all-state");
+    allState.setAttribute("aria-label", "State for Create all");
+    allState.addEventListener("change", function () { for (const s of states) s.value = allState.value; });
+    const row = el("div", "pl-draft-all");
+    row.appendChild(allState);
+    row.appendChild(epicButton("Create all", "pl-draft-create-all", function () { createAllDrafts(allState.value); }));
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+function draftStateSelect(cls) {
+  const select = el("select", cls);
+  for (const opt of [["backlog", "Backlog"], ["ready", "Ready"]]) {
+    const o = el("option", null, opt[1]);
+    o.value = opt[0];
+    select.appendChild(o);
+  }
+  select.value = "backlog";
+  return select;
+}
+
+// editDraft: pl.edits[draft_id] = {last, refused, settled}. Edits of one draft are sent in order; refused holds
+// the fields whose last edit the server refused, so Create never makes a card that differs from what is on show.
+function editDraft(draft, key, value) {
+  const pl = S.pl;
+  if (!pl || !pl.id) return Promise.resolve();
+  pl.edits = pl.edits || {};
+  const e = pl.edits[draft.draft_id] = pl.edits[draft.draft_id] || { last: Promise.resolve(), refused: {} };
+  e.settled = false;
+  const mine = e.last = e.last.then(function () { return sendDraftEdit(pl, draft, key, value); }).then(function (saved) {
+    if (saved) delete e.refused[key];
+    else e.refused[key] = true;
+    if (e.last === mine) e.settled = true;
+  });
+  return mine;
+}
+
+// draftEditsSaved(pl, ids): waits for the edits of these drafts; false when one was refused.
+async function draftEditsSaved(pl, ids) {
+  const edits = ids.map(function (id) { return pl.edits && pl.edits[id]; }).filter(Boolean);
+  await Promise.all(edits.map(function (e) { return e.last; }));
+  return edits.every(function (e) { return !Object.keys(e.refused).length; });
+}
+
+async function sendDraftEdit(pl, draft, key, value) {
+  const body = {};
+  body[key] = value;
+  const r = await writeApi("PATCH", "/api/architect/" + encodeURIComponent(pl.id) + "/drafts/" + encodeURIComponent(draft.draft_id), body);
+  if (r.ok) draft[key] = value;
+  else if (S.pl === pl) showToast("The draft was not changed: " + errorText(r), "error");
+  return r.ok;
+}
+
+async function refreshPlannerTurns(pl) {
+  const r = await writeApi("GET", "/api/architect/" + encodeURIComponent(pl.id));
+  if (S.pl !== pl || !r.ok || !Array.isArray(r.data.turns)) return;
+  pl.turns = r.data.turns.filter(function (t) { return t && typeof t === "object"; });
+  renderTurns();
+}
+
+async function createDraft(draft, state) {
+  const pl = S.pl;
+  if (!pl || !pl.id) return;
+  if (!await draftEditsSaved(pl, [draft.draft_id])) {
+    if (S.pl === pl) showToast("The card was not created: a change to the draft was not saved.", "error");
+    return;
+  }
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/drafts/" + encodeURIComponent(draft.draft_id) + "/create", { state: state });
+  if (S.pl !== pl) return;
+  if (!r.ok) {
+    showToast("The card was not created: " + errorText(r), "error");
+    return;
+  }
+  await refreshPlannerTurns(pl);
+}
+
+async function createAllDrafts(state) {
+  const pl = S.pl;
+  if (!pl || !pl.id) return;
+  if (!await draftEditsSaved(pl, Object.keys(pl.edits || {}))) {
+    if (S.pl === pl) showToast("The cards were not created: a change to a draft was not saved.", "error");
+    return;
+  }
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/drafts/create-all", { state: state });
+  if (S.pl !== pl) return;
+  if (!r.ok) showToast("The cards were not created: " + errorText(r), "error");
+  else if (r.data.failed) showToast("Stopped at " + r.data.failed.draft_id + ": " + r.data.failed.error, "error");
+  await refreshPlannerTurns(pl);
 }
 
 // setPlannerBusy(busy): the input and Send are off while a reply is running.
