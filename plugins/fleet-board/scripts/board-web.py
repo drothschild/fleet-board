@@ -1641,7 +1641,10 @@ def planner_status(id: str) -> dict:
             if isinstance(t, dict) and isinstance(t.get("drafts"), list):
                 t = dict(t, drafts=[drafts[i] for i in t["drafts"] if i in drafts])
             turns.append(t)
-        return {"id": id, "turns": turns, "running": id in _PLANNER_BUSY, "provider": planner_provider(pdir)}
+        status = {"id": id, "turns": turns, "running": id in _PLANNER_BUSY}
+        if planner_provider(pdir) == "codex":  # named only when it matters: the page hides the attach control
+            status["provider"] = "codex"
+        return status
 
 
 

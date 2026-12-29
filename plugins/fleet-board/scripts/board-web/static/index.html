@@ -64,7 +64,10 @@
   <div id="pl-transcript" class="pl-transcript" role="log" aria-label="Conversation"></div>
   <div class="pl-foot">
     <textarea id="pl-input" class="pl-input" spellcheck="false" aria-label="Message" placeholder="Describe what to build, or paste a plan"></textarea>
+    <div id="pl-pending" class="pl-pending" aria-label="Pictures to send"></div>
     <div class="pl-actions">
+      <input type="file" id="pl-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+      <button type="button" id="pl-attach" class="btn">Attach picture</button>
       <button type="button" id="pl-draft" class="btn" disabled>Draft cards</button>
       <button type="button" id="pl-send" class="btn primary">Send</button>
     </div>

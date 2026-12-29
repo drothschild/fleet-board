@@ -2683,6 +2683,16 @@ function renderTurns() {
     if (rich) div.appendChild(md(text));
     else div.textContent = text;
     box.appendChild(div);
+    if (Array.isArray(t.attachments) && t.attachments.length && S.pl.id) {
+      const thumbs = el("div", "pl-thumbs");
+      for (const a of t.attachments) {
+        const img = el("img", "pl-thumb");
+        img.src = attachmentUrl(S.pl.id, a.aid);
+        img.alt = String(a.name);
+        thumbs.appendChild(img);
+      }
+      box.appendChild(thumbs);
+    }
     if (Array.isArray(t.drafts) && t.drafts.length) box.appendChild(renderDrafts(t));
     if (Array.isArray(t.rewrites) && t.rewrites.length) {
       const rw = el("div", "pl-rewrites");
@@ -2855,6 +2865,7 @@ function setPlannerBusy(busy) {
   if (pl) pl.busy = busy;
   $("pl-input").disabled = busy;
   $("pl-send").disabled = busy;
+  $("pl-attach").disabled = busy;
   $("pl-draft").disabled = busy || !plannerHasUserTurn();
   $("pl-running").hidden = !busy;
 }
@@ -2889,9 +2900,62 @@ async function openPlanner() {
     return;
   }
   pl.id = r.data.id;
+  pl.provider = r.data.provider;
+  syncAttachControl(pl);
   setPlannerBusy(false);
   $("pl-input").focus();
   loadPlannerList(pl);
+}
+
+// --- pictures the owner attaches ----------------------------------------------
+
+// syncAttachControl(pl): the attach control is for a Claude conversation; a codex one shows none.
+function syncAttachControl(pl) {
+  $("pl-attach").hidden = pl.provider === "codex";
+  renderPending(pl);
+}
+
+function attachmentUrl(conversation, aid) {
+  return "/api/architect/" + encodeURIComponent(conversation) + "/attachments/" + encodeURIComponent(aid);
+}
+
+// renderPending(pl): a chip for each picture waiting for the next message.
+function renderPending(pl) {
+  const box = $("pl-pending");
+  box.replaceChildren();
+  for (const a of pl.pending || []) {
+    const chip = el("span", "pl-chip", a.name);
+    const x = el("button", "pl-chip-x", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", "Remove " + a.name);
+    x.addEventListener("click", function () {
+      pl.pending = pl.pending.filter(function (p) { return p !== a; });
+      renderPending(pl);
+    });
+    chip.appendChild(x);
+    box.appendChild(chip);
+  }
+}
+
+// attachPicture(file): the raw bytes go to the attachments route; the aid waits for the next message.
+async function attachPicture(file) {
+  const pl = S.pl;
+  if (!pl || !pl.id || pl.busy) return;
+  let data;
+  try {
+    const res = await fetch("/api/architect/" + encodeURIComponent(pl.id) + "/attachments?name=" + encodeURIComponent(file.name),
+      { method: "POST", headers: { "X-Fleet-Board": "1", "Content-Type": file.type }, body: file });
+    data = { ok: res.ok, status: res.status, data: await res.json().catch(function () { return {}; }) };
+  } catch (e) {
+    data = { ok: false, status: 0, data: { error: "the board server did not answer" } };
+  }
+  if (S.pl !== pl) return;
+  if (!data.ok || typeof data.data.aid !== "string") {
+    showToast("The picture was not attached: " + errorText(data), "error");
+    return;
+  }
+  pl.pending = (pl.pending || []).concat([{ aid: data.data.aid, name: String(data.data.name), bytes: data.data.bytes }]);
+  renderPending(pl);
 }
 
 // closePlanner(): back to the board. A reply still running on the server is left to land.
@@ -2945,6 +3009,9 @@ async function reopenPlanner(pl, id) {
     return;
   }
   pl.id = id;
+  pl.provider = r.data.provider;
+  pl.pending = [];
+  syncAttachControl(pl);
   pl.turns = r.data.turns.filter(function (t) { return t && typeof t === "object"; });
   renderTurns();
   setPlannerBusy(r.data.running === true);
@@ -2957,15 +3024,26 @@ async function sendPlanner() {
   const pl = S.pl;
   const text = $("pl-input").value.trim();
   if (!pl || !pl.id || pl.busy || !text) return;
-  pl.turns.push({ role: "user", text: text });
+  const sentPictures = pl.pending || [];
+  const turn = { role: "user", text: text };
+  const body = { text: text };
+  if (sentPictures.length) {
+    turn.attachments = sentPictures;
+    body.attachments = sentPictures.map(function (a) { return a.aid; });
+  }
+  pl.turns.push(turn);
+  pl.pending = [];
+  renderPending(pl);
   renderTurns();
   $("pl-input").value = "";
   setPlannerBusy(true);
-  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/messages", { text: text });
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/messages", body);
   if (S.pl !== pl) return;
   if (!r.ok) {
     showToast("Message not sent: " + errorText(r), "error");
     pl.turns.pop();
+    pl.pending = sentPictures;
+    renderPending(pl);
     renderTurns();
     $("pl-input").value = text;
     setPlannerBusy(false);
@@ -3025,6 +3103,13 @@ async function draftPlanner() {
 function bindPlanner() {
   $("pl-send").addEventListener("click", sendPlanner);
   $("pl-draft").addEventListener("click", draftPlanner);
+  $("pl-attach").addEventListener("click", function () { $("pl-file").click(); });
+  $("pl-file").addEventListener("change", async function (e) {
+    const input = e.target;
+    const files = Array.prototype.slice.call(input.files || []);
+    for (const f of files) await attachPicture(f);
+    input.value = "";
+  });
   $("pl-close").addEventListener("click", requestClosePlanner);
   $("pl-input").addEventListener("keydown", function (e) {
     // Enter (and Cmd/Ctrl+Enter) sends; Shift+Enter keeps the newline; IME confirm never sends.
