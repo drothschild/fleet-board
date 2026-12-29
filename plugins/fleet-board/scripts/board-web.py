@@ -1319,7 +1319,97 @@ def prepare_outbox(pdir: Path):
     return real
 
 
-def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str, outbox=None) -> list:
+ATTACH_TYPES = {"image/png": ("png", "PNG"), "image/jpeg": ("jpg", "JPEG"), "image/webp": ("webp", "WebP"),
+                "image/gif": ("gif", "GIF")}
+ATTACH_MAX_BYTES = 5 * 1024 * 1024
+AID_RE = re.compile(r"^[A-Za-z0-9]+$")
+
+
+def planner_provider(pdir: Path) -> str:
+    cfg, _ = ctx()
+    meta = read_json_file(pdir / "meta.json")
+    provider = (meta.get("provider") if isinstance(meta, dict) else None) or (cfg.get("architect") or {}).get("provider")
+    return "codex" if provider == "codex" else "claude"
+
+
+def magic_ok(ctype: str, data: bytes) -> bool:
+    if ctype == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ctype == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if ctype == "image/webp":
+        return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return data.startswith((b"GIF87a", b"GIF89a"))
+
+
+def attachment_files(pdir: Path, aid: str) -> list:
+    """The stored image files of an attachment id (at most one)."""
+    folder = pdir / "attachments"
+    if not AID_RE.match(aid) or not folder.is_dir():
+        return []
+    exts = [e for e, _n in ATTACH_TYPES.values()]
+    return [f for f in folder.iterdir() if f.is_file() and f.stem == aid and f.suffix[1:] in exts]
+
+
+def write_private_bytes(path: Path, data: bytes):
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.replace(str(tmp), str(path))
+
+
+def clean_attachment_name(raw: str) -> str:
+    """A label for the picture: the last path part, printable, short. Never used as a path."""
+    base = raw.replace("\\", "/").split("/")[-1]
+    base = "".join(ch for ch in base if ch.isprintable())[:100].strip()
+    return base or "picture"
+
+
+def store_attachment(id: str, ctype: str, name: str, data: bytes) -> dict:
+    ext, label = ATTACH_TYPES[ctype]
+    if not magic_ok(ctype, data):
+        raise ApiError(400, "the file is not a %s" % label)
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        folder = pdir / "attachments"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(str(folder), 0o700)
+        aid = secrets.token_hex(8)
+        write_private_bytes(folder / ("%s.%s" % (aid, ext)), data)
+        names = read_json_file(folder / "names.json")
+        names = names if isinstance(names, dict) else {}
+        names[aid] = name
+        write_private_atomic(folder / "names.json", json.dumps(names))
+    return {"aid": aid, "name": name, "bytes": len(data)}
+
+
+def resolve_attachments(pdir: Path, aids) -> list:
+    """The turn's attachments [{aid, name, bytes, path}] for the aids a message names; 400 on a bad one."""
+    if not isinstance(aids, list) or not all(isinstance(a, str) for a in aids):
+        raise ApiError(400, "attachments must be a list of attachment ids")
+    names = read_json_file(pdir / "attachments" / "names.json")
+    names = names if isinstance(names, dict) else {}
+    out = []
+    for aid in aids:
+        files = attachment_files(pdir, aid)
+        if not files:
+            raise ApiError(400, "unknown attachment")
+        out.append({"aid": aid, "name": str(names.get(aid) or "picture"), "bytes": files[0].stat().st_size,
+                    "path": os.path.realpath(str(files[0]))})
+    return out
+
+
+def attachments_rule_dir(pdir: Path):
+    """The resolved attachments folder for a Read rule; None when its path holds a character a rule reads specially."""
+    folder = pdir / "attachments"
+    real = os.path.realpath(str(folder))
+    if re.search(r"[ *()]", real) or re.search(r"[ *()]", str(folder)):
+        return None
+    return real
+
+
+def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str, outbox=None, attach_dir=None) -> list:
     """The claude argv of one planner turn (a first turn, or a resumed one when meta holds a session id).
     outbox is the resolved outbox path: the turn may then write files there and nowhere else."""
     argv = [
@@ -1341,6 +1431,8 @@ def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str, outbox
         # file writes are checked against Edit(path) rules; the Write rule is named too. Only the outbox.
         # A later option follows the variadic list, so the prompt is never read as a tool name.
         argv += ["--allowedTools", "Write(//%s/**)" % outbox.strip("/"), "Edit(//%s/**)" % outbox.strip("/")]
+    if attach_dir:
+        argv += ["--allowedTools", "Read(//%s/**)" % attach_dir.strip("/")]
     argv += ["--append-system-prompt", persona]
     model = (cfg.get("architect") or {}).get("model")
     if model:
@@ -1354,7 +1446,7 @@ def planner_claude_argv(cfg: dict, persona: str, meta: dict, prompt: str, outbox
     return argv
 
 
-def send_planner_message(id: str, text: str):
+def send_planner_message(id: str, text: str, attachment_ids=None):
     cfg, _ = ctx()
     pdir = planner_dir(id)
     with _PLANNER_LOCK:
@@ -1371,6 +1463,12 @@ def send_planner_message(id: str, text: str):
         if events:
             prompt += "Board events since your last reply:\n%s\n\n" % "\n".join(events)
         prompt += "User:\n%s" % text
+        attached = []
+        if attachment_ids:
+            if planner_provider(pdir) == "codex":
+                raise ApiError(400, "Not available with the codex Architect")
+            attached = resolve_attachments(pdir, attachment_ids)
+            prompt += "".join("\nAttached image: %s" % a["path"] for a in attached)
         n = len(read_turns(pdir))
         reply_path = pdir / ("reply-%d.txt" % n)
         # a chat keeps the provider it started with; chats without a recorded provider follow the config
@@ -1390,7 +1488,8 @@ def send_planner_message(id: str, text: str):
                     argv += ["-m", str(model)]
                 argv += ["-c", "developer_instructions=" + persona, "-o", str(reply_path), prompt]
         else:
-            argv = planner_claude_argv(cfg, persona, meta, prompt, prepare_outbox(pdir))
+            argv = planner_claude_argv(cfg, persona, meta, prompt, prepare_outbox(pdir),
+                                       attachments_rule_dir(pdir) if attached else None)
         out_path, err_path = pdir / ("reply-%d.jsonl" % n), pdir / ("reply-%d.err" % n)
         started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
@@ -1403,7 +1502,10 @@ def send_planner_message(id: str, text: str):
         except OSError as exc:
             raise ApiError(500, "cannot start %s: %s" % (argv[0], exc))
         turns = read_turns(pdir)
-        turns.append({"role": "user", "text": text})
+        turn = {"role": "user", "text": text}
+        if attached:
+            turn["attachments"] = [{"aid": a["aid"], "name": a["name"], "bytes": a["bytes"]} for a in attached]
+        turns.append(turn)
         write_private_atomic(pdir / "transcript.json", json.dumps(turns))
         touch_meta(pdir, **({} if meta.get("title") else {"title": conversation_title(text)}))
         _PLANNER_BUSY.add(id)
@@ -1539,7 +1641,10 @@ def planner_status(id: str) -> dict:
             if isinstance(t, dict) and isinstance(t.get("drafts"), list):
                 t = dict(t, drafts=[drafts[i] for i in t["drafts"] if i in drafts])
             turns.append(t)
-        return {"id": id, "turns": turns, "running": id in _PLANNER_BUSY}
+        status = {"id": id, "turns": turns, "running": id in _PLANNER_BUSY}
+        if planner_provider(pdir) == "codex":  # named only when it matters: the page hides the attach control
+            status["provider"] = "codex"
+        return status
 
 
 
@@ -2958,11 +3063,57 @@ def board_extras(status, run, refresh=True):
 
 
 def post_planner(params, body):
-    return 200, {"id": start_planner()}
+    id = start_planner()
+    return 200, {"id": id, "provider": planner_provider(planner_dir(id))}
+
+
+class RawBytes(bytes):
+    """A controller result sent as an image: the bytes and the type they were stored with."""
+    ctype = "application/octet-stream"
+
+
+def get_attachment(params, body):
+    pdir = planner_dir(params["id"])
+    files = attachment_files(pdir, params["aid"])
+    if not files:
+        raise ApiError(404, "attachment %s not found" % params["aid"])
+    ctype = next((t for t, (ext, _n) in ATTACH_TYPES.items() if ext == files[0].suffix[1:]), "application/octet-stream")
+    out = RawBytes(files[0].read_bytes())
+    out.ctype = ctype
+    return 200, out
+
+
+def read_attachment_body(handler, params) -> dict:
+    """POST /api/architect/<id>/attachments?name=: the raw bytes are the body (up to ATTACH_MAX_BYTES); the JSON
+    dispatcher's cap and parser do not apply."""
+    ctype = (handler.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if ctype not in ATTACH_TYPES:
+        handler.close_connection = True
+        raise ApiError(415, "only PNG, JPEG, WebP and GIF pictures can be attached")
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        raise ApiError(400, "bad Content-Length")
+    if length <= 0:
+        raise ApiError(400, "the picture is empty")
+    if length > ATTACH_MAX_BYTES:
+        handler.close_connection = True
+        # read and drop the body so the client sees the answer and not a reset connection
+        left = length
+        while left > 0:
+            chunk = handler.rfile.read(min(65536, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+        raise ApiError(413, "the picture is too large (limit %d bytes)" % ATTACH_MAX_BYTES)
+    data = handler.rfile.read(length)
+    names = (params.get("query") or {}).get("name") or []
+    name = clean_attachment_name(names[0] if names else "")
+    return store_attachment(params["id"], ctype, name, data)
 
 
 def post_planner_message(params, body):
-    send_planner_message(params["id"], require_str(body, "text"))
+    send_planner_message(params["id"], require_str(body, "text"), body.get("attachments") or None)
     return 200, {"running": True}
 
 
@@ -3200,6 +3351,8 @@ ROUTES = [
     ("GET", r"/api/architect", list_planners_route),
     ("POST", r"/api/architect", post_planner),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/delete", delete_planner_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/attachments", None),  # reads its own body
+    ("GET", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/attachments/(?P<aid>[A-Za-z0-9]+)", get_attachment),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/messages", post_planner_message),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/draft", post_planner_draft),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/create-all", create_all_drafts_route),
@@ -3398,11 +3551,24 @@ class Handler(BaseHTTPRequestHandler):
             if route is not None:
                 fn, params = route
                 params["query"] = parse_qs(urlsplit(self.path).query)
+                if fn is None:  # the attachment upload reads its own raw body
+                    send_json(self, 200, read_attachment_body(self, params))
+                    return
                 if method in ("POST", "PATCH"):
                     body = read_json_body(self)
                 else:
                     body = {}
                 code, payload = fn(params, body)
+                if isinstance(payload, RawBytes):
+                    self.send_response(code)
+                    self.send_header("Content-Type", payload.ctype)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Disposition", "inline")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(bytes(payload))
+                    return
                 if isinstance(payload, PlainText):
                     data = payload.encode("utf-8")
                     self.send_response(code)

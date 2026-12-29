@@ -738,6 +738,12 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .pl-input:focus { outline: none; border-color: var(--accent); background: var(--page); }
 .pl-input:disabled { opacity: 0.6; }
 .pl-actions { display: flex; gap: 8px; }
+.pl-pending { display: flex; flex-wrap: wrap; gap: 6px; }
+.pl-pending:empty { display: none; }
+.pl-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; }
+.pl-chip-x { border: 0; background: none; cursor: pointer; color: inherit; padding: 0 2px; }
+.pl-thumbs { align-self: flex-end; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.pl-thumb { max-width: 160px; max-height: 120px; border: 1px solid var(--border); border-radius: 6px; object-fit: cover; }
 
 /* the stage: sheet, arrow, resulting cards */
 .imp-stage {
