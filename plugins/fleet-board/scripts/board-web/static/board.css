@@ -1209,5 +1209,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .pl-draft-card { border: 1px solid var(--border, #ccc); border-radius: 6px; padding: 8px; background: var(--panel); display: flex; flex-direction: column; gap: 4px; }
 .pl-draft-field { display: flex; flex-direction: column; font-size: 12px; }
 .pl-draft-input { font: inherit; width: 100%; box-sizing: border-box; }
+.pl-draft-all { display: flex; gap: 8px; align-items: center; }
 .pl-draft-link { font-weight: 600; }
 .pl-dropped { font-size: 12px; opacity: .75; align-self: flex-start; }

@@ -232,6 +232,75 @@ const ok = (name, cond, info) => console.log((cond ? "ok   " : "FAIL ") + name +
   } catch (e) {
     ok("the chat drew the drafts without an error", false, String(e && e.message || e));
   }
+
+  // two open drafts; a PATCH answers only when the test lets it
+  const calls = [];
+  let release = null, patchStatus = 200;
+  const g = loadBoard(boardJs, async (url, opts) => {
+    const method = (opts && opts.method) || "GET";
+    let data = {}, status = 200;
+    if (url === "/api/board") data = {repo: "acme/toy", states, cards: [], run: {state: "idle"}};
+    else if (url === "/api/architect" && method === "POST") data = {id: "c1"};
+    else if (url === "/api/architect/c1/messages") data = {running: true};
+    else if (url === "/api/architect/c1") data = {running: false, turns: [
+      {role: "assistant", text: "here", drafts: [draft("d1", null, "First"), draft("d2", null, "Second")]}]};
+    else if (url.startsWith("/api/architect/c1/drafts/")) {
+      calls.push([method, url.slice("/api/architect/c1/drafts/".length), JSON.parse(opts.body)]);
+      if (method === "PATCH") { await new Promise(r => { release = r; }); status = patchStatus; if (status !== 200) data = {error: "title is empty"}; }
+      else data = url.endsWith("create-all") ? {created: [], failed: null} : {number: 50};
+    } else throw new Error("Unexpected request: " + method + " " + url);
+    return {ok: status === 200, status, json: async () => data};
+  });
+  const tick = async () => { const t = g.timers.splice(0); for (const fn of t) { try { await fn(); } catch (e) {} } await g.flush(); };
+  const nodes = cls => g.$("pl-transcript").querySelectorAll("." + cls);
+  const press = cls => { const b = nodes(cls)[0]; for (const fn of b.listeners.click) fn({target: b, preventDefault() {}}); return g.flush(); };
+  const type = (value) => { const i = nodes("pl-draft-input")[0]; i.value = value; for (const fn of i.listeners.change) fn({target: i}); return g.flush(); };
+  const posts = () => calls.filter(c => c[0] === "POST");
+  try {
+    await g.flush();
+    await g.$("plan-btn").fire("click");
+    g.$("pl-input").value = "hi";
+    await g.$("pl-send").fire("click");
+    await tick(); await tick();
+
+    await type("Edited");
+    await press("pl-draft-create");
+    ok("Create waits for an edit that is still being saved", posts().length === 0, JSON.stringify(calls));
+    release(); await g.flush();
+    ok("Create goes out once the edit is saved", posts().length === 1 && posts()[0][1] === "d1/create", JSON.stringify(calls));
+
+    calls.length = 0;
+    await type("Edited again");
+    await press("pl-draft-create-all");
+    ok("Create all waits for an edit that is still being saved", posts().length === 0, JSON.stringify(calls));
+    release(); await g.flush();
+    ok("Create all goes out once the edit is saved", posts().length === 1 && posts()[0][1] === "create-all", JSON.stringify(calls));
+
+    calls.length = 0;
+    patchStatus = 400;
+    await type("");
+    release(); await g.flush();
+    await press("pl-draft-create");
+    ok("Create is not sent while a refused edit is on show", posts().length === 0, JSON.stringify(calls));
+    patchStatus = 200;
+    await type("Good title");
+    release(); await g.flush();
+    await press("pl-draft-create");
+    ok("Create is sent after the refused edit is corrected", posts().length === 1, JSON.stringify(calls));
+
+    calls.length = 0;
+    const all = nodes("pl-draft-all-state")[0];
+    ok("Create all has its own Backlog or Ready choice, Backlog first", !!all && all.value === "backlog", "no choice");
+    if (all) {
+      all.value = "ready";
+      await all.fire("change");
+      ok("the choice shows on each draft", nodes("pl-draft-state").every(n => n.value === "ready"), nodes("pl-draft-state").map(n => n.value).join());
+      await press("pl-draft-create-all");
+      ok("Create all sends the chosen state", posts().length === 1 && posts()[0][2].state === "ready", JSON.stringify(calls));
+    }
+  } catch (e) {
+    ok("the draft buttons ran without an error", false, String(e && e.stack || e));
+  }
 })();
 JS
 OUT="$(node "$DRIVER" "$SCRIPT_DIR" "$STATIC" 2>&1)"
