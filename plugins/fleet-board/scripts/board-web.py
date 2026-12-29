@@ -1338,8 +1338,13 @@ def send_planner_message(id: str, text: str):
         if id in _PLANNER_BUSY:
             raise ApiError(409, "conversation %s is still replying" % id)
         persona, _warn = resolve_persona(APP["root"], cfg)
-        prompt = "Board context (JSON):\n%s\n\nUser:\n%s" % (json.dumps(board_context()), text)
         meta = read_json_file(pdir / "meta.json") or {}
+        prompt = "Board context (JSON):\n%s\n\n" % json.dumps(board_context())
+        if is_int(meta.get("epic")) and meta["epic"] > 0:
+            block = epic_context(meta["epic"])
+            if block is not None:
+                prompt += "Epic context (JSON):\n%s\n\n" % json.dumps(block)
+        prompt += "User:\n%s" % text
         n = len(read_turns(pdir))
         reply_path = pdir / ("reply-%d.txt" % n)
         # a chat keeps the provider it started with; chats without a recorded provider follow the config
@@ -1382,6 +1387,121 @@ def send_planner_message(id: str, text: str):
         else:
             threading.Thread(target=finish_planner_turn, args=(id, pdir, proc, out_path, err_path, started_at, prompt),
                              daemon=True).start()
+
+
+SCOPE_HEADING_RE = re.compile(r"^##[ \t]+Scope[ \t]*$")
+PATH_TOKEN_RE = re.compile(r"^[^ \t]+$")
+
+
+def scope_text(body) -> str:
+    """The text of a card body's ## Scope section ("" when it has none)."""
+    lines, on = [], False
+    for line in (body if isinstance(body, str) else "").split("\n"):
+        if SCOPE_HEADING_RE.match(line):
+            on = True
+        elif re.match(r"^##[ \t]", line):
+            on = False
+        elif on:
+            lines.append(line)
+    return "\n".join(lines).strip("\n")
+
+
+def scope_paths(body) -> list:
+    """The repository paths a card's Scope names: backticked or bare tokens holding a / or an extension."""
+    def ok(t):
+        if not PATH_TOKEN_RE.match(t) or not (("/" in t) or re.search(r"[.][A-Za-z0-9]+$", t)):
+            return False
+        rel = re.sub(r"^(\./)+", "", t)
+        return not t.startswith("/") and not any(p in (".", "..") for p in rel.split("/"))
+    found = set()
+    for line in scope_text(body).split("\n"):
+        for m in re.findall(r"`([^`]+)`", line):
+            if ok(m):
+                found.add(m)
+        for tok in re.split(r"[ \t]+", re.sub(r"`[^`]*`", " ", line)):
+            tok = re.sub(r"[.,:;)]+$", "", re.sub(r"^[(]+", "", tok))
+            if ok(tok):
+                found.add(tok)
+    return sorted(found)
+
+
+def first_paragraph(text) -> str:
+    text = (text if isinstance(text, str) else "").replace("\r", "").lstrip()
+    return re.split(r"\n[ \t]*\n", text, 1)[0].rstrip()
+
+
+def epic_context(id: int):
+    """What an epic's conversation is told each turn: the epic, its children and the other open epics; None when
+    the epic cannot be read."""
+    try:
+        epic = epic_read(str(id))
+        _cfg, dir = ctx()
+        cards = {c.get("number"): c for c in read_cards(dir) if isinstance(c, dict)}
+        rc, out, _err = epic_run("list")
+        listed = json.loads(out) if rc == 0 else []
+    except (ApiError, ValueError):
+        return None
+    mine = {c["number"] for c in epic.get("children") or []}
+    children = []
+    for ch in epic.get("children") or []:
+        card = cards.get(ch["number"]) or {}
+        proposal = card.get("proposal")
+        children.append({
+            "number": ch["number"], "title": ch.get("title"), "state": ch.get("state"),
+            "progress": ch.get("progress"), "pr": ch.get("pr_url"), "scope": scope_text(card.get("body")),
+            "acceptance": [a for a in card.get("acceptance") or [] if isinstance(a, str)],
+            "depends_on": list(dict.fromkeys(card_blocked_by(card) + depends_on(card.get("body")))),
+            "stacked_on": card_stack(parse_note(card) or {})[0],
+            "proposal": proposal.get("kind") if isinstance(proposal, dict) else None})
+    others = []
+    for row in listed if isinstance(listed, list) else []:
+        oid = row.get("id") if isinstance(row, dict) else None
+        if not is_int(oid) or oid == id:
+            continue
+        try:
+            other = epic_read(str(oid))
+        except ApiError:
+            continue
+        if other.get("state") == "closed":
+            continue
+        kids = [cards.get(c["number"]) or {} for c in other.get("children") or []]
+        live = [k for k in kids if k.get("state") not in ("done", "wont_do")]
+        depends = [{"child": k.get("number"), "on": b} for k in kids for b in card_blocked_by(k) if b in mine]
+        depends += [{"child": c["number"], "on": b} for c in children
+                    for b in (cards.get(c["number"]) or {}).get("blocked_by") or []
+                    if b in {k.get("number") for k in kids}]
+        others.append({"id": oid, "title": other.get("title"), "intent_summary": first_paragraph(other.get("intent")),
+                       "open_scope_paths": sorted({p for k in live for p in scope_paths(k.get("body"))}),
+                       "depends": depends})
+    return {"epic": {"id": epic.get("id"), "title": epic.get("title"), "intent": epic.get("intent"),
+                     "design": epic.get("design"), "design_rev": epic.get("design_rev"), "log": epic.get("log")},
+            "children": children, "other_epics": others}
+
+
+def open_epic_conversation(id: str) -> str:
+    """The id of epic <id>'s conversation, creating it under <board.dir>/epics/<id>/conversation when epic.json has none."""
+    epic_read(id)  # 404 for an unknown epic
+    cfg, dir = ctx()
+    edir = Path(dir) / "epics" / id
+    with _PLANNER_LOCK:
+        ej = read_json_file(edir / "epic.json")
+        if not isinstance(ej, dict):
+            raise ApiError(500, "cannot read E%s" % id)
+        cid = ej.get("conversation")
+        if isinstance(cid, str) and PLANNER_ID_RE.match(cid) and (edir / "conversation").is_dir():
+            return cid
+        cid = "%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), secrets.token_hex(2))
+        cdir = edir / "conversation"
+        cdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(str(cdir), 0o700)
+        write_private_atomic(cdir / "transcript.json", "[]")
+        provider = "codex" if (cfg.get("architect") or {}).get("provider") == "codex" else "claude"
+        now = now_stamp()
+        write_private_atomic(cdir / "meta.json", json.dumps(
+            {"provider": provider, "created_at": now, "updated_at": now, "epic": int(id)}))
+        ej["conversation"] = cid
+        write_private_atomic(edir / "epic.json", json.dumps(ej))
+        return cid
 
 
 def planner_status(id: str) -> dict:
@@ -2623,6 +2743,10 @@ def clear_epic_attention(params, body):
     return 200, epic_read(id)
 
 
+def post_epic_conversation(params, body):
+    return 200, {"id": open_epic_conversation(params["id"])}
+
+
 def get_epic_relations(params, body):
     rc, out, err = epic_run("relations", params["id"])
     if rc != 0:
@@ -2668,6 +2792,7 @@ ROUTES = [
     ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)", get_epic),
     ("PATCH", r"/api/epics/(?P<id>[1-9][0-9]*)", edit_epic),
     ("POST", r"/api/epics/(?P<id>[1-9][0-9]*)/attention/(?P<index>[0-9]+)/clear", clear_epic_attention),
+    ("POST", r"/api/epics/(?P<id>[1-9][0-9]*)/conversation", post_epic_conversation),
     ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)/relations", get_epic_relations),
     ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)/report", get_epic_report),
     ("GET", r"/api/epics/(?P<id>[1-9][0-9]*)/revisions/(?P<rev>[0-9]+)", get_epic_revision),
