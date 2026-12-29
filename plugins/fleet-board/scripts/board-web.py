@@ -1654,6 +1654,8 @@ OUTBOX_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 OUTBOX_CARD_RE = re.compile(r"^card-.+\.json$")
 OUTBOX_REWRITE_RE = re.compile(r"^rewrite-([0-9]+)\.json$")
 OUTBOX_MAX_BYTES = 2 * 1024 * 1024
+DESIGN_MAX_BYTES = 200 * 1024
+DESIGN_PID_RE = re.compile(r"^p[0-9]+$")
 OUTBOX_MAX_FILES = 20
 DRAFT_FIELDS = ("title", "why", "scope", "acceptance", "depends_on", "labels")
 _DRAFT_LOCK = threading.RLock()  # one draft create at a time
@@ -1812,11 +1814,96 @@ def apply_rewrite(name: str, raw: bytes):
     return {"card": n, "summary": summary}, None
 
 
+def design_dir(pdir: Path) -> Path:
+    return pdir / "design-proposals"
+
+
+def read_design_proposal(pdir: Path, pid: str):
+    """The stored {pid, base_rev, status} of a design proposal, or None."""
+    if not DESIGN_PID_RE.match(pid):
+        return None
+    meta = read_json_file(design_dir(pdir) / (pid + ".json"))
+    if not isinstance(meta, dict) or meta.get("pid") != pid:
+        return None
+    return meta
+
+
+def store_design_proposal(pdir: Path, raw: bytes):
+    """(pid, reason): stores a design.md from the outbox as an open proposal of the conversation's epic."""
+    meta = read_json_file(pdir / "meta.json")
+    epic = meta.get("epic") if isinstance(meta, dict) else None
+    if not is_int(epic) or epic <= 0:
+        return None, "this conversation has no epic"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "not valid UTF-8"
+    if not text.strip():
+        return None, "design.md is empty"
+    try:
+        base_rev = epic_read(str(epic)).get("design_rev")
+    except ApiError as exc:
+        return None, exc.msg
+    ddir = design_dir(pdir)
+    with _PLANNER_LOCK:
+        ddir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        nums = [int(n[1:-5]) for n in os.listdir(str(ddir)) if re.fullmatch(r"p[0-9]+\.json", n)]
+        pid = "p%d" % (max(nums, default=0) + 1)
+        write_private_atomic(ddir / (pid + ".md"), text)
+        write_private_atomic(ddir / (pid + ".json"), json.dumps({"pid": pid, "base_rev": base_rev, "status": "open"}))
+    return pid, None
+
+
+def design_status(id: str, pid: str) -> dict:
+    """What the page shows of a design proposal: its text beside the epic's current design."""
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        prop = read_design_proposal(pdir, pid)
+        if prop is None:
+            raise ApiError(404, "design proposal %s not found" % pid)
+        try:
+            text = (design_dir(pdir) / (pid + ".md")).read_text(encoding="utf-8")
+        except OSError:
+            raise ApiError(404, "design proposal %s not found" % pid)
+        meta = read_json_file(pdir / "meta.json") or {}
+    epic = epic_read(str(meta.get("epic")))
+    return {"pid": pid, "status": prop.get("status"), "base_rev": prop.get("base_rev"),
+            "current_rev": epic.get("design_rev"), "text": text, "current": epic.get("design") or ""}
+
+
+def settle_design(id: str, pid: str, accept: bool) -> dict:
+    """Approves (accept) or rejects an open design proposal; an approval only while the epic's design_rev is the
+    proposal's base_rev."""
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        prop = read_design_proposal(pdir, pid)
+        if prop is None:
+            raise ApiError(404, "design proposal %s not found" % pid)
+        if prop.get("status") != "open":
+            raise ApiError(409, "design proposal %s is already %s" % (pid, prop.get("status")))
+        if accept:
+            meta = read_json_file(pdir / "meta.json") or {}
+            epic = meta.get("epic")
+            if not is_int(epic) or epic <= 0:
+                raise ApiError(409, "this conversation has no epic")
+            now = epic_read(str(epic)).get("design_rev")
+            if now != prop.get("base_rev"):
+                raise ApiError(409, "the design changed since this was proposed (revision %s, now %s)"
+                               % (prop.get("base_rev"), now))
+            rc, _out, err = epic_run("approve-design", str(epic), str(design_dir(pdir) / (pid + ".md")))
+            if rc != 0:
+                raise epic_fail(epic, rc, err)
+        prop["status"] = "approved" if accept else "rejected"
+        write_private_atomic(design_dir(pdir) / (pid + ".json"), json.dumps(prop))
+        return {"pid": pid, "status": prop["status"]}
+
+
 def collect_outbox(pdir: Path) -> dict:
     """Takes the files in the conversation's outbox when a turn ends and empties it. Returns the keys the turn
     gains: drafts (ids), rewrites ({card, summary}) and dropped ({name, reason}), each only when not empty."""
     box = pdir / "outbox"
     drafts, dropped, rewrites, rewrite_raws = [], [], [], []
+    design_raw, design_proposal = None, None
     try:
         if box.is_symlink() or not box.is_dir():
             return {}
@@ -1842,9 +1929,9 @@ def collect_outbox(pdir: Path) -> dict:
                     reason = "name is not allowed"
                 elif taken >= OUTBOX_MAX_FILES:
                     reason = "more than %d files in a turn" % OUTBOX_MAX_FILES
-                elif st.st_size > OUTBOX_MAX_BYTES:
-                    reason = "larger than 2 MiB"
-                elif not (OUTBOX_CARD_RE.match(name) or OUTBOX_REWRITE_RE.match(name)):
+                elif st.st_size > (DESIGN_MAX_BYTES if name == "design.md" else OUTBOX_MAX_BYTES):
+                    reason = "larger than 200 KiB" if name == "design.md" else "larger than 2 MiB"
+                elif not (OUTBOX_CARD_RE.match(name) or OUTBOX_REWRITE_RE.match(name) or name == "design.md"):
                     reason = "not a kind the board accepts"
                 else:
                     taken += 1
@@ -1855,7 +1942,9 @@ def collect_outbox(pdir: Path) -> dict:
                         reason, raw = "larger than 2 MiB", None
             except OSError as exc:
                 reason = "cannot be read: %s" % exc.strerror
-            if reason is None and raw is not None and OUTBOX_REWRITE_RE.match(name):
+            if reason is None and raw is not None and name == "design.md":
+                design_raw = raw
+            elif reason is None and raw is not None and OUTBOX_REWRITE_RE.match(name):
                 rewrite_raws.append((name, raw))
             elif reason is None and raw is not None:
                 fields, reason = outbox_card(raw)
@@ -1882,9 +1971,15 @@ def collect_outbox(pdir: Path) -> dict:
             dropped.append({"name": name, "reason": reason})
         else:
             rewrites = [r for r in rewrites if r["card"] != rewrite["card"]] + [rewrite]
+    if design_raw is not None:
+        design_proposal, reason = store_design_proposal(pdir, design_raw)
+        if reason is not None:
+            dropped.append({"name": "design.md", "reason": reason})
     out = {}
     if drafts:
         out["drafts"] = drafts
+    if design_proposal:
+        out["design_proposal"] = design_proposal
     if rewrites:
         out["rewrites"] = rewrites
     if dropped:
@@ -3126,6 +3221,18 @@ def delete_planner_route(params, body):
     return 200, {"deleted": params["id"]}
 
 
+def get_design_route(params, body):
+    return 200, design_status(params["id"], params["pid"])
+
+
+def approve_design_route(params, body):
+    return 200, settle_design(params["id"], params["pid"], True)
+
+
+def reject_design_route(params, body):
+    return 200, settle_design(params["id"], params["pid"], False)
+
+
 def get_planner(params, body):
     return 200, planner_status(params["id"])
 
@@ -3358,6 +3465,9 @@ ROUTES = [
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/create-all", create_all_drafts_route),
     ("PATCH", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)", edit_draft_route),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)/create", create_draft_route),
+    ("GET", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/design/(?P<pid>p[0-9]+)", get_design_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/design/(?P<pid>p[0-9]+)/approve", approve_design_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/design/(?P<pid>p[0-9]+)/reject", reject_design_route),
     ("GET", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_planner),
     ("POST", r"/api/import", post_import),
     ("GET", r"/api/import/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)", get_import),
