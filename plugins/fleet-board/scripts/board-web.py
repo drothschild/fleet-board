@@ -1437,7 +1437,7 @@ def epic_context(id: int):
         epic = epic_read(str(id))
         _cfg, dir = ctx()
         cards = {c.get("number"): c for c in read_cards(dir) if isinstance(c, dict)}
-        rc, out, _err = epic_run("list")
+        rc, out, _err = epic_run("list", "--all")
         listed = json.loads(out) if rc == 0 else []
     except (ApiError, ValueError):
         return None
