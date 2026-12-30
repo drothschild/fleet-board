@@ -2716,7 +2716,70 @@ function renderTurns() {
       box.appendChild(dropped);
     }
   }
+  if (S.pl.offer && S.pl.id) box.appendChild(renderEpicOffer(S.pl));
   box.scrollTop = box.scrollHeight;
+}
+
+// renderEpicOffer(pl): after the second card created from a conversation with no epic, asks Make these an epic?
+// Yes fetches a proposal into a form the owner edits; what is stored is the text the owner saved.
+function renderEpicOffer(pl) {
+  const offer = pl.offer;
+  const base = "/api/architect/" + encodeURIComponent(pl.id) + "/epic-offer/";
+  const wrap = el("div", "pl-design pl-epic-offer");
+  if (offer.phase === "ask") {
+    wrap.appendChild(el("div", "pl-design-head", "Make these an epic?"));
+    const bar = el("div", "pl-design-actions");
+    bar.appendChild(epicButton("Yes", "pl-epic-offer-yes", async function () {
+      offer.phase = "loading";
+      renderTurns();
+      const r = await writeApi("POST", base + "draft", {});
+      if (S.pl !== pl || pl.offer !== offer) return;
+      if (!r.ok) {
+        offer.phase = "ask";
+        showToast("No epic was proposed: " + errorText(r), "error");
+      } else {
+        offer.phase = "form";
+        offer.fields = { title: String(r.data.title), intent: String(r.data.intent), design: String(r.data.design) };
+      }
+      renderTurns();
+    }));
+    bar.appendChild(epicButton("No", "pl-epic-offer-no", async function () {
+      const r = await writeApi("POST", base + "decline", {});
+      if (S.pl !== pl) return;
+      if (!r.ok) { showToast("Could not decline: " + errorText(r), "error"); return; }
+      pl.offer = null;
+      renderTurns();
+    }));
+    wrap.appendChild(bar);
+  } else if (offer.phase === "loading") {
+    wrap.appendChild(el("div", "pl-design-loading", "Proposing an epic…"));
+  } else {
+    wrap.appendChild(el("div", "pl-design-head", "Edit the epic, then save it"));
+    const inputs = {};
+    for (const key of ["title", "intent", "design"]) {
+      const label = el("label", "pl-epic-offer-field", key.charAt(0).toUpperCase() + key.slice(1));
+      const input = key === "title" ? el("input", "pl-epic-offer-" + key) : el("textarea", "pl-epic-offer-" + key);
+      input.value = offer.fields[key];
+      input.addEventListener("change", function () { offer.fields[key] = input.value; });
+      input.addEventListener("input", function () { offer.fields[key] = input.value; });
+      inputs[key] = input;
+      label.appendChild(input);
+      wrap.appendChild(label);
+    }
+    const bar = el("div", "pl-design-actions");
+    bar.appendChild(epicButton("Save epic", "pl-epic-offer-save", async function () {
+      const body = { title: inputs.title.value, intent: inputs.intent.value, design: inputs.design.value };
+      const r = await writeApi("POST", base + "accept", body);
+      if (S.pl !== pl) return;
+      if (!r.ok) { showToast("The epic was not made: " + errorText(r), "error"); return; }
+      pl.offer = null;
+      showToast("Made E" + r.data.epic, "ok");
+      await refreshPlannerTurns(pl);
+    }));
+    bar.appendChild(epicButton("Not now", "pl-epic-offer-cancel", function () { offer.phase = "ask"; renderTurns(); }));
+    wrap.appendChild(bar);
+  }
+  return wrap;
 }
 
 // The lines of a and b that are not in their longest common run of lines: [removed indexes of a, added indexes of b].
@@ -2938,6 +3001,7 @@ async function createDraft(draft, state) {
     showToast("The card was not created: " + errorText(r), "error");
     return;
   }
+  if (r.data && r.data.offer_epic === true && !pl.offer) pl.offer = { phase: "ask" };
   await refreshPlannerTurns(pl);
 }
 
@@ -2952,6 +3016,7 @@ async function createAllDrafts(state) {
   if (S.pl !== pl) return;
   if (!r.ok) showToast("The cards were not created: " + errorText(r), "error");
   else if (r.data.failed) showToast("Stopped at " + r.data.failed.draft_id + ": " + r.data.failed.error, "error");
+  if (r.ok && r.data && r.data.offer_epic === true && !pl.offer) pl.offer = { phase: "ask" };
   await refreshPlannerTurns(pl);
 }
 
