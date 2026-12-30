@@ -23,6 +23,7 @@ import argparse
 import copy
 import errno
 import getpass
+import html as html_lib
 import ipaddress
 import json
 import os
@@ -63,6 +64,12 @@ CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
 }
 
 # Set by main(): root (str), scripts (str), port (int), static (Path).
@@ -855,6 +862,12 @@ def attach_conversation(epic_id: int, conversation):
             write_private_atomic(edir / "epic.json", json.dumps(ej))
             shutil.move(str(src), str(dst))
             touch_meta(dst, epic=epic_id)
+            for sid in sorted(os.listdir(str(dst / "samples"))) if (dst / "samples").is_dir() else []:
+                smeta = read_json_file(dst / "samples" / sid / "meta.json")
+                if isinstance(smeta, dict) and smeta.get("chosen") is True:
+                    rc, _out, err = epic_run("choose-sample", str(epic_id), sid)
+                    if rc != 0:
+                        return "sample %s could not be carried into E%d: %s" % (sid, epic_id, err.rstrip("\n"))
     except OSError as exc:
         return "cannot move conversation %s under E%d: %s" % (conversation, epic_id, exc)
     return None
@@ -1646,6 +1659,14 @@ def planner_status(id: str) -> dict:
                 t = dict(t, drafts=[drafts[i] for i in t["drafts"] if i in drafts])
             turns.append(t)
         status = {"id": id, "turns": turns, "running": id in _PLANNER_BUSY}
+        chosen = []
+        sroot = pdir / "samples"
+        for sid in sorted(os.listdir(str(sroot))) if sroot.is_dir() else []:
+            m = read_json_file(sroot / sid / "meta.json")
+            if isinstance(m, dict) and m.get("chosen") is True:
+                chosen.append(sid)
+        if chosen:
+            status["chosen_samples"] = chosen
         if planner_provider(pdir) == "codex":  # named only when it matters: the page hides the attach control
             status["provider"] = "codex"
         return status
@@ -1661,6 +1682,10 @@ OUTBOX_MAX_BYTES = 2 * 1024 * 1024
 DESIGN_MAX_BYTES = 200 * 1024
 DESIGN_PID_RE = re.compile(r"^p[0-9]+$")
 OUTBOX_MAX_FILES = 20
+SAMPLE_MAX_BYTES = 1024 * 1024
+OUTBOX_SAMPLE_RE = re.compile(r"^sample-([a-z0-9][a-z0-9._-]*)\.(html|svg)$")
+SAMPLE_SID_RE = re.compile(r"^s[0-9]+$")
+SAMPLE_FILES = {"html": ("index.html", "text/html; charset=utf-8"), "svg": ("image.svg", "image/svg+xml")}
 DRAFT_FIELDS = ("title", "why", "scope", "acceptance", "depends_on", "labels")
 _DRAFT_LOCK = threading.RLock()  # one draft create at a time
 
@@ -1818,6 +1843,57 @@ def apply_rewrite(name: str, raw: bytes):
     return {"card": n, "summary": summary}, None
 
 
+def sample_dir(pdir: Path, sid: str) -> Path:
+    return pdir / "samples" / sid
+
+
+def store_sample(pdir: Path, name: str, raw: bytes):
+    """(sid, reason): stores sample-<slug>.html or .svg from the outbox as <conversation>/samples/<sid>/."""
+    m = OUTBOX_SAMPLE_RE.match(name)
+    slug, kind = m.group(1), m.group(2)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "not valid UTF-8"
+    title = slug
+    if kind == "html":
+        t = re.search(r"<title[^>]*>(.*?)</title>", text, re.S | re.I)
+        if t and t.group(1).strip():
+            title = " ".join(html_lib.unescape(t.group(1)).split())[:200]
+    sdir = pdir / "samples"
+    with _PLANNER_LOCK:
+        sdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        nums = [int(n[1:]) for n in os.listdir(str(sdir)) if SAMPLE_SID_RE.match(n)]
+        sid = "s%d" % (max(nums, default=0) + 1)
+        d = sample_dir(pdir, sid)
+        d.mkdir(mode=0o700)
+        write_private_atomic(d / SAMPLE_FILES[kind][0], text)
+        write_private_atomic(d / "meta.json", json.dumps(
+            {"sid": sid, "title": title, "kind": kind, "made_at": now_stamp(), "head": default_head(), "chosen": False}))
+    return sid, None
+
+
+def choose_sample(id: str, sid: str, chosen) -> dict:
+    """Marks a sample chosen or not. A conversation with an epic copies it into the epic (or removes the copy);
+    one with none keeps the mark, and attach_conversation carries it into the epic when one is made."""
+    if not isinstance(chosen, bool):
+        raise ApiError(400, "chosen must be true or false")
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        meta = read_json_file(sample_dir(pdir, sid) / "meta.json") if SAMPLE_SID_RE.match(sid) else None
+        if not isinstance(meta, dict):
+            raise ApiError(404, "sample %s not found" % sid)
+        conv = read_json_file(pdir / "meta.json") or {}
+        epic = conv.get("epic")
+        if is_int(epic) and epic > 0:
+            rc, _out, err = epic_run("choose-sample", str(epic), sid, *([] if chosen else ["--clear"]))
+            if rc != 0:
+                raise epic_fail(epic, rc, err)
+        meta["chosen"] = chosen
+        write_private_atomic(sample_dir(pdir, sid) / "meta.json", json.dumps(meta))
+    return {"sid": sid, "chosen": chosen}
+
+
 def design_dir(pdir: Path) -> Path:
     return pdir / "design-proposals"
 
@@ -1908,6 +1984,7 @@ def collect_outbox(pdir: Path) -> dict:
     box = pdir / "outbox"
     drafts, dropped, rewrites, rewrite_raws = [], [], [], []
     design_raw, design_proposal = None, None
+    samples = []
     try:
         if box.is_symlink() or not box.is_dir():
             return {}
@@ -1933,16 +2010,21 @@ def collect_outbox(pdir: Path) -> dict:
                     reason = "name is not allowed"
                 elif taken >= OUTBOX_MAX_FILES:
                     reason = "more than %d files in a turn" % OUTBOX_MAX_FILES
+                elif OUTBOX_SAMPLE_RE.match(name) and st.st_size > SAMPLE_MAX_BYTES:
+                    reason = "larger than 1 MiB"
                 elif st.st_size > (DESIGN_MAX_BYTES if name == "design.md" else OUTBOX_MAX_BYTES):
                     reason = "larger than 200 KiB" if name == "design.md" else "larger than 2 MiB"
-                elif not (OUTBOX_CARD_RE.match(name) or OUTBOX_REWRITE_RE.match(name) or name == "design.md"):
+                elif not (OUTBOX_CARD_RE.match(name) or OUTBOX_REWRITE_RE.match(name) or name == "design.md"
+                          or OUTBOX_SAMPLE_RE.match(name)):
                     reason = "not a kind the board accepts"
                 else:
                     taken += 1
                     fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
                     with os.fdopen(fd, "rb") as f:
                         raw = f.read(OUTBOX_MAX_BYTES + 1)
-                    if len(raw) > OUTBOX_MAX_BYTES:
+                    if OUTBOX_SAMPLE_RE.match(name) and len(raw) > SAMPLE_MAX_BYTES:
+                        reason, raw = "larger than 1 MiB", None
+                    elif len(raw) > OUTBOX_MAX_BYTES:
                         reason, raw = "larger than 2 MiB", None
             except OSError as exc:
                 reason = "cannot be read: %s" % exc.strerror
@@ -1950,6 +2032,10 @@ def collect_outbox(pdir: Path) -> dict:
                 design_raw = raw
             elif reason is None and raw is not None and OUTBOX_REWRITE_RE.match(name):
                 rewrite_raws.append((name, raw))
+            elif reason is None and raw is not None and OUTBOX_SAMPLE_RE.match(name):
+                sid, reason = store_sample(pdir, name, raw)
+                if reason is None:
+                    samples.append(sid)
             elif reason is None and raw is not None:
                 fields, reason = outbox_card(raw)
                 if reason is None:
@@ -1984,6 +2070,8 @@ def collect_outbox(pdir: Path) -> dict:
         out["drafts"] = drafts
     if design_proposal:
         out["design_proposal"] = design_proposal
+    if samples:
+        out["samples"] = samples
     if rewrites:
         out["rewrites"] = rewrites
     if dropped:
@@ -3355,6 +3443,10 @@ def approve_design_route(params, body):
     return 200, settle_design(params["id"], params["pid"], True)
 
 
+def choose_sample_route(params, body):
+    return 200, choose_sample(params["id"], params["sid"], body.get("chosen"))
+
+
 def reject_design_route(params, body):
     return 200, settle_design(params["id"], params["pid"], False)
 
@@ -3610,6 +3702,7 @@ ROUTES = [
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/epic-offer/draft", epic_offer_draft_route),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/epic-offer/accept", epic_offer_accept_route),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/epic-offer/decline", epic_offer_decline_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/samples/(?P<sid>[A-Za-z0-9._-]+)/choose", choose_sample_route),
     ("PATCH", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)", edit_draft_route),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)/create", create_draft_route),
     ("GET", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/design/(?P<pid>p[0-9]+)", get_design_route),
@@ -3764,6 +3857,34 @@ def static_file(path: str):
     return target if target.is_file() else None
 
 
+SAMPLE_CSP = ("sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+              "img-src data:; font-src data:")
+
+
+def send_sample(handler, path: str):
+    """GET /samples/<conversation>/<sid>/: the sample's file under the sandbox policy; any other path is 404."""
+    hit = re.fullmatch(r"/samples/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/(?P<sid>s[0-9]+)/", path)
+    if hit is None:
+        raise ApiError(404, "not found: GET %s" % path)
+    pdir = planner_dir(hit.group("id"))
+    meta = read_json_file(sample_dir(pdir, hit.group("sid")) / "meta.json")
+    if not isinstance(meta, dict) or meta.get("kind") not in SAMPLE_FILES:
+        raise ApiError(404, "not found: GET %s" % path)
+    fname, ctype = SAMPLE_FILES[meta["kind"]]
+    try:
+        data = (sample_dir(pdir, hit.group("sid")) / fname).read_bytes()
+    except OSError:
+        raise ApiError(404, "not found: GET %s" % path)
+    handler.send_response(200)
+    handler.send_header("Content-Type", ctype)
+    handler.send_header("Content-Length", str(len(data)))
+    handler.send_header("Content-Security-Policy", SAMPLE_CSP)
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(data)
+
+
 def send_static(handler, target: Path):
     data = target.read_bytes()
     handler.send_response(200)
@@ -3799,11 +3920,16 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         try:
             check_access(self)
-            if method in ("POST", "PATCH") and not csrf_ok(self):
+            if method in ("POST", "PATCH", "PUT", "DELETE") and not csrf_ok(self):
                 raise ApiError(403, "missing X-Fleet-Board header or foreign Origin")
             if method == "POST" and re.fullmatch(r"/api/cards/\d+/terminal", path) and not loopback_host(self):
                 # Open terminal opens a window on the Mac, which a tailnet user cannot see.
                 raise ApiError(403, "Open terminal is not available over the tailnet")
+            if path.startswith("/samples/"):
+                if method != "GET":
+                    raise ApiError(404, "not found: %s %s" % (method, path))
+                send_sample(self, path)
+                return
             route = match_route(method, path)
             if route is not None:
                 fn, params = route

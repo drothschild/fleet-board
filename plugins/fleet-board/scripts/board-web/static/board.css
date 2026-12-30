@@ -1228,3 +1228,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .pl-design-removed { background: rgba(248, 81, 73, .25); }
 .pl-design-actions { display: flex; gap: 8px; }
 .pl-design-outcome { font-size: 12px; font-weight: 600; }
+
+.pl-samples { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.pl-sample { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line, #d0d3d8); padding: 4px 8px; }
+.pl-sample-link { font-weight: 600; }
+.epic-sample { margin: 4px 0; }
