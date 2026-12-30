@@ -1141,7 +1141,8 @@ def research_timeout() -> float:
         return 300.0
 
 
-def run_research(question: str, cfg: dict, out_path: Path, err_path: Path, max_turns):
+def run_research(question: str, cfg: dict, out_path: Path, err_path: Path, max_turns, tools="WebSearch,WebFetch",
+                 persona=None):
     """One research session: it can browse (WebSearch, WebFetch) and nothing else, in a new empty temporary
     directory, with only the question in its prompt. Returns (text, error); one of them is empty."""
     argv = [
@@ -1149,10 +1150,13 @@ def run_research(question: str, cfg: dict, out_path: Path, err_path: Path, max_t
         "--output-format", "stream-json", "--verbose",
         "--permission-mode", "dontAsk",
         # variadic options: keep an option after each so the prompt is not read as a tool name
-        "--tools", "WebSearch,WebFetch",
-        "--allowedTools", "WebSearch,WebFetch",
+        "--tools", tools,
+    ]
+    if tools:
+        argv += ["--allowedTools", tools]
+    argv += [
         "--max-turns", str(max_turns),
-        "--append-system-prompt", RESEARCH_PERSONA,
+        "--append-system-prompt", persona or RESEARCH_PERSONA,
     ]
     model = (cfg.get("architect") or {}).get("model")
     if model:
@@ -2073,6 +2077,128 @@ def create_draft(id: str, draft_id: str, state) -> dict:
             turns.append({"role": "system", "text": "Created C%d: %s" % (number, draft["title"])})
             write_private_atomic(pdir / "transcript.json", json.dumps(turns))
         return {"number": number, "draft": draft}
+
+
+def created_numbers(pdir: Path) -> list:
+    """The numbers of the cards created from the conversation's drafts, in order, once each."""
+    out = []
+    for d in read_drafts(pdir):
+        n = d.get("created")
+        if is_int(n) and n not in out:
+            out.append(n)
+    return out
+
+
+def epic_offered(id: str) -> bool:
+    """True when the conversation has no epic, two or more cards were created from it, and the owner has not declined."""
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        meta = read_json_file(pdir / "meta.json") or {}
+        if is_int(meta.get("epic")) and meta["epic"] > 0:
+            return False
+        if meta.get("epic_offer") == "declined":
+            return False
+        return len(created_numbers(pdir)) >= 2
+
+
+EPIC_OFFER_PERSONA = ("You propose one epic that groups the cards an owner created from a conversation. Answer with one "
+                      "JSON object and nothing else: {\"title\": <short title>, \"intent\": <what the cards are for>, "
+                      "\"design\": <the design the cards share>}. Each value is a non-empty string.")
+
+
+def propose_epic(id: str) -> dict:
+    """One Architect turn over the conversation and its created cards; returns {title, intent, design} to edit."""
+    cfg, _ = ctx()
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        meta = read_json_file(pdir / "meta.json") or {}
+        if is_int(meta.get("epic")) and meta["epic"] > 0:
+            raise ApiError(409, "conversation belongs to E%s" % meta["epic"])
+        if id in _PLANNER_BUSY:
+            raise ApiError(409, "conversation %s is still replying" % id)
+        turns = read_turns(pdir)
+        made = [d for d in read_drafts(pdir) if is_int(d.get("created"))]
+    if len(made) < 2:
+        raise ApiError(409, "fewer than two cards were created from conversation %s" % id)
+    lines = ["Propose an epic for the cards created so far in this conversation.", "", "Conversation:"]
+    for t in turns:
+        if isinstance(t, dict) and t.get("role") in ("user", "assistant"):
+            lines.append("%s: %s" % ("User" if t["role"] == "user" else "Architect", t.get("text", "")))
+    lines += ["", "Cards created:"]
+    for d in made:
+        lines.append("C%d: %s - %s" % (d["created"], d.get("title", ""), d.get("why", "")))
+    out_path, err_path = pdir / "epic-offer.jsonl", pdir / "epic-offer.err"
+    started_at = now_stamp()
+    text, error = run_research("\n".join(lines), cfg, out_path, err_path,
+                               (cfg.get("limits") or {}).get("max_turns") or 200, tools="", persona=EPIC_OFFER_PERSONA)
+    record_planner_usage("architect", out_path, started_at=started_at)
+    if error:
+        raise ApiError(409, "the Architect gave no proposal: %s" % error)
+    m = re.search(r"\{.*\}", text, re.S)
+    try:
+        proposal = json.loads(m.group(0)) if m else None
+    except ValueError:
+        proposal = None
+    fields = {}
+    if isinstance(proposal, dict):
+        for k in ("title", "intent", "design"):
+            v = proposal.get(k)
+            if isinstance(v, str) and v.strip():
+                fields[k] = v.strip()
+    if len(fields) != 3:
+        raise ApiError(409, "the Architect's proposal lacked a title, an intent or a design")
+    return fields
+
+
+def accept_epic_offer(id: str, body: dict) -> dict:
+    """Makes the epic the owner saved, sets it on every card created from the conversation, attaches the conversation."""
+    title = require_str(body, "title").strip()
+    intent = require_str(body, "intent").strip()
+    design = require_str(body, "design", False) or ""
+    if not title or not intent:
+        raise ApiError(400, "title and intent must be non-empty strings")
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        meta = read_json_file(pdir / "meta.json") or {}
+        if meta.get("epic") is not None:
+            raise ApiError(409, "conversation belongs to E%s" % meta["epic"])
+        if id in _PLANNER_BUSY:
+            raise ApiError(409, "conversation %s is still replying" % id)
+        numbers = created_numbers(pdir)
+        if len(numbers) < 2:
+            raise ApiError(409, "fewer than two cards were created from conversation %s" % id)
+        epic_id = meta.get("made_epic")  # a retry reuses the epic an earlier failed accept made
+        if not is_int(epic_id):
+            paths = [temp_text(title), temp_text(intent), temp_text(design)]
+            try:
+                rc, out, err = epic_run("create", "--title-file", paths[0], "--intent-file", paths[1],
+                                        "--design-file", paths[2])
+            finally:
+                for path in paths:
+                    os.unlink(path)
+            try:
+                epic_id = json.loads(out)["id"] if rc == 0 else None
+            except (ValueError, KeyError, TypeError):
+                epic_id = None
+            if not is_int(epic_id):
+                raise ApiError(409, err.rstrip("\n") or "cannot create the epic")
+            touch_meta(pdir, made_epic=epic_id)
+        for n in numbers:
+            rc, _out, err = run_script(APP["root"], ["bash", script("adapters/local/edit.sh"), str(n), "--epic", str(epic_id)])
+            if rc != 0:
+                raise ApiError(409, "E%d was made; C%d could not be set on it: %s" % (epic_id, n, err.rstrip("\n")))
+        warning = attach_conversation(epic_id, id)
+    reply = {"epic": epic_id, "cards": numbers}
+    if warning:
+        reply["warning"] = warning
+    return reply
+
+
+def decline_epic_offer(id: str) -> dict:
+    pdir = planner_dir(id)
+    with _PLANNER_LOCK:
+        touch_meta(pdir, epic_offer="declined")
+    return {"epic_offer": "declined"}
 
 
 def create_all_drafts(id: str, state) -> dict:
@@ -3242,11 +3368,29 @@ def edit_draft_route(params, body):
 
 
 def create_draft_route(params, body):
-    return 200, create_draft(params["id"], params["draft"], body.get("state"))
+    reply = create_draft(params["id"], params["draft"], body.get("state"))
+    if epic_offered(params["id"]):
+        reply["offer_epic"] = True
+    return 200, reply
 
 
 def create_all_drafts_route(params, body):
-    return 200, create_all_drafts(params["id"], body.get("state"))
+    reply = create_all_drafts(params["id"], body.get("state"))
+    if epic_offered(params["id"]):
+        reply["offer_epic"] = True
+    return 200, reply
+
+
+def epic_offer_draft_route(params, body):
+    return 200, propose_epic(params["id"])
+
+
+def epic_offer_accept_route(params, body):
+    return 200, accept_epic_offer(params["id"], body)
+
+
+def epic_offer_decline_route(params, body):
+    return 200, decline_epic_offer(params["id"])
 
 
 def post_planner_draft(params, body):
@@ -3463,6 +3607,9 @@ ROUTES = [
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/messages", post_planner_message),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/draft", post_planner_draft),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/create-all", create_all_drafts_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/epic-offer/draft", epic_offer_draft_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/epic-offer/accept", epic_offer_accept_route),
+    ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/epic-offer/decline", epic_offer_decline_route),
     ("PATCH", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)", edit_draft_route),
     ("POST", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/drafts/(?P<draft>[A-Za-z0-9][A-Za-z0-9._-]*)/create", create_draft_route),
     ("GET", r"/api/architect/(?P<id>[A-Za-z0-9][A-Za-z0-9._-]*)/design/(?P<pid>p[0-9]+)", get_design_route),
