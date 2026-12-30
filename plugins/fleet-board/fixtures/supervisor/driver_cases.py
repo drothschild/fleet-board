@@ -3632,6 +3632,88 @@ def test_an_epic_with_no_design_yet_still_gives_a_section(base):
     wait_for(started)
 
 
+def child_with_samples(b, samples, listed=True, on_disk=True):
+    """Card 12 is a child of E1 and names `samples`. The epic's read lists them when `listed`; their files exist under
+    the epic's folder when `on_disk`. Returns {sid: the sample's absolute path}."""
+    paths = {}
+    view_samples = []
+    for sid in samples:
+        folder = b.root / '.fleet-board' / 'epics' / '1' / 'samples' / sid
+        if on_disk:
+            folder.mkdir(parents=True)
+            (folder / 'index.html').write_text('<html></html>')
+        paths[sid] = str(folder / 'index.html')
+        view_samples.append({'sid': sid, 'title': 'Layout ' + sid, 'kind': 'html', 'made_at': '2026-01-01T00:00:00Z', 'head': None})
+    view = dict(EPIC_VIEW, samples=view_samples if listed else [])
+    child_of_epic(b, read=ok(json.dumps(view) + '\n'))
+    card = b.card()
+    card['samples'] = list(samples)
+    (b.root / '.fleet-board' / 'cards' / '12.json').write_text(json.dumps(card))
+    return paths
+
+
+def samples_line(prompt, sid):
+    """The prompt's Samples line for `sid`: its title and path, or None."""
+    for line in prompt.splitlines():
+        if line.startswith('- Layout %s: ' % sid):
+            return line
+    return None
+
+
+def test_an_implementor_prompt_for_a_card_with_one_sample_holds_a_samples_line(base):
+    b = board_for(base)
+    paths = child_with_samples(b, ['s1'])
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'start')
+    assert started.kind == 'session' and started.action.role == 'implementor', started
+    prompt = b.prompt()
+    assert '\n### Samples\n' in prompt, prompt
+    line = samples_line(prompt, 's1')
+    assert line is not None, prompt
+    path = line.split(': ', 1)[1]
+    assert path == paths['s1'] and Path(path).is_absolute() and Path(path).exists(), (line, paths)
+    assert not epic_events(b), b.state.events
+    wait_for(started)
+
+
+def test_a_reviewer_prompt_for_the_same_card_holds_the_same_line(base):
+    b = board_for(base, 'in_review')
+    paths = child_with_samples(b, ['s1'])
+    b.put_note({'round': 1, 'pr': 34, 'state': 'in_review', 'branch': BRANCH, 'worktree': b.worktree})
+    worktree_ok(b)
+    b.gh_result = ok('diff --git a/x b/x\n+line\n')
+    b.plans({'report': 'reviewer-findings'})
+    started = begin(b, 'review', state='in_review', round=1)
+    assert started.kind == 'session' and started.action.role == 'reviewer', started
+    line = samples_line(b.prompt(), 's1')
+    assert line == '- Layout s1: ' + paths['s1'], (line, b.prompt())
+    wait_for(started)
+
+
+def test_a_card_whose_sample_folder_was_removed_gets_no_line_and_one_event(base):
+    for name, listed, on_disk in (('unlisted', False, False), ('listed-no-file', True, False)):
+        sub = Path(base) / name
+        sub.mkdir()
+        b = board_for(sub)
+        child_with_samples(b, ['s1'], listed=listed, on_disk=on_disk)
+        b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+        started = begin(b, 'start')
+        assert started.kind == 'session', (name, started)
+        assert 'Samples' not in b.prompt() and samples_line(b.prompt(), 's1') is None, (name, b.prompt())
+        assert epic_events(b) == ['sample s1 of E1 no longer exists for C12'], (name, b.state.events)
+        wait_for(started)
+
+
+def test_a_card_with_an_epic_and_no_samples_has_no_samples_heading(base):
+    b = board_for(base)
+    child_of_epic(b)
+    b.stubs['worktree.sh'] = ok(b.worktree + '\n')
+    started = begin(b, 'start')
+    assert started.kind == 'session', started
+    assert b.prompt().endswith(EPIC_SECTION + '\n') and 'Samples' not in b.prompt(), b.prompt()
+    wait_for(started)
+
+
 def test_a_continued_implementor_and_a_drafting_checker_carry_the_epic(base):
     b = board_for(base, 'in_progress')
     child_of_epic(b)

@@ -1686,7 +1686,7 @@ SAMPLE_MAX_BYTES = 1024 * 1024
 OUTBOX_SAMPLE_RE = re.compile(r"^sample-([a-z0-9][a-z0-9._-]*)\.(html|svg)$")
 SAMPLE_SID_RE = re.compile(r"^s[0-9]+$")
 SAMPLE_FILES = {"html": ("index.html", "text/html; charset=utf-8"), "svg": ("image.svg", "image/svg+xml")}
-DRAFT_FIELDS = ("title", "why", "scope", "acceptance", "depends_on", "labels")
+DRAFT_FIELDS = ("title", "why", "scope", "acceptance", "depends_on", "labels", "samples")
 _DRAFT_LOCK = threading.RLock()  # one draft create at a time
 
 
@@ -2145,6 +2145,8 @@ def create_draft(id: str, draft_id: str, state) -> dict:
                 argv += ["--epic", str(meta["epic"])]
             for label in draft.get("labels") or []:
                 argv += ["--label", label]
+            for sid in draft.get("samples") or []:
+                argv += ["--sample", sid]
             for b in draft.get("depends_on") or []:
                 argv += ["--blocked-by", str(b)]
             try:
@@ -2455,6 +2457,27 @@ def card_epic(dir: Path, card: dict):
     return {"id": e, "title": title}
 
 
+def card_epic_samples(dir: Path, card: dict) -> list:
+    """The chosen samples of the card's epic as [{sid, title, href}]; href is the sample's page under the epic's
+    conversation, or None when the epic holds no conversation."""
+    e = card.get("epic")
+    if not is_int(e) or isinstance(e, bool) or e <= 0:
+        return []
+    edir = Path(dir) / "epics" / str(e)
+    ej = read_json_file(edir / "epic.json")
+    conv = ej.get("conversation") if isinstance(ej, dict) else None
+    out = []
+    sroot = edir / "samples"
+    for sid in sorted(os.listdir(str(sroot))) if sroot.is_dir() else []:
+        m = read_json_file(sroot / sid / "meta.json")
+        if not (isinstance(m, dict) and m.get("chosen") is True and SAMPLE_SID_RE.match(sid)):
+            continue
+        title = m.get("title") if isinstance(m.get("title"), str) and m.get("title") else sid
+        out.append({"sid": sid, "title": title,
+                    "href": "/samples/%s/%s/" % (conv, sid) if isinstance(conv, str) and conv else None})
+    return out
+
+
 def card_summary(cfg: dict, dir: Path, card: dict, owned: set, state_of: dict, known_states=None, status=None) -> dict:
     """state_of: number -> state for every card read in this request, so
     `blocked` (any blocker missing or not done) costs no extra read."""
@@ -2505,6 +2528,8 @@ def card_detail(cfg: dict, dir: Path, n: int) -> dict:
     out["premise"] = card.get("premise") if isinstance(card.get("premise"), dict) else None
     out["stacked_on"], out["stack_attention"] = card_stack(note)
     out["epic"] = card_epic(dir, card)
+    out["samples"] = [s for s in card.get("samples") or [] if isinstance(s, str)] if isinstance(card.get("samples"), list) else []
+    out["epic_samples"] = card_epic_samples(dir, card)
     return out
 
 
@@ -2757,6 +2782,16 @@ def require_epic(body: dict):
     return v
 
 
+def require_samples(body: dict):
+    """None when absent, else the list of sample ids (strings)."""
+    v = body.get("samples")
+    if v is None:
+        return None
+    if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
+        raise ApiError(400, "samples must be a list of sample ids")
+    return v
+
+
 def require_acceptance(body: dict):
     v = body.get("acceptance")
     if v is None:
@@ -2810,6 +2845,7 @@ def edit_card(params, body):
     blocked_by = require_blocked_by(dir, n, body, card_blocked_by(card))
     pr_url = require_pr_url(cfg, card, body)
     epic = require_epic(body)
+    samples = require_samples(body)
     paths = []
     try:
         args = ["bash", script("adapters/local/edit.sh"), str(n)]
@@ -2826,6 +2862,8 @@ def edit_card(params, body):
             args += ["--pr-url", pr_url]
         if "epic" in body:  # null clears it
             args += ["--epic", "" if epic is None else str(epic)]
+        if samples is not None:
+            args += ["--samples-json", json.dumps(samples)]
         board_write(args)
     finally:
         for path in paths:

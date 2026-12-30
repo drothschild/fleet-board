@@ -32,6 +32,23 @@ fl_check_epic() {
   fl_epic_exists "$1" || fb_die 2 "epic E$1 does not exist"
 }
 
+# fl_check_samples <epic|""> <samples-json>: exit 2 unless the value is a JSON array of strings and every
+# one is a chosen sample of the epic (<epic dir>/samples/<sid>/meta.json holds chosen true). Any sample on a
+# card with no epic is refused. An empty list always passes.
+fl_check_samples() {
+  local epic="$1" list="$2" sid
+  jq -e 'type == "array" and all(.[]; type == "string")' >/dev/null 2>&1 <<<"$list" \
+    || fb_die 2 "samples must be a JSON array of strings"
+  jq -e 'length == 0' >/dev/null <<<"$list" && return 0
+  [ -n "$epic" ] || fb_die 2 "a sample needs a card with an epic; this card has none"
+  while IFS= read -r sid; do
+    case "$sid" in s[0-9]*) ;; *) fb_die 2 "sample $sid is not a chosen sample of E$epic" ;; esac
+    case "${sid#s}" in *[!0-9]*) fb_die 2 "sample $sid is not a chosen sample of E$epic" ;; esac
+    jq -e '.chosen == true' "$(fl_epic_dir "$epic")/samples/$sid/meta.json" >/dev/null 2>&1 \
+      || fb_die 2 "sample $sid is not a chosen sample of E$epic"
+  done < <(jq -r '.[]' <<<"$list")
+}
+
 # fl_next_epic_id: allocates and prints the next epic id under <epics dir>/.next.lock.
 # The first call makes epics/ and epics/next.
 fl_next_epic_id() {

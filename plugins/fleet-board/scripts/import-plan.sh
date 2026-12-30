@@ -9,6 +9,7 @@
 #   consumes [..], produces [..]   interface names; a card that consumes a name
 #                                   another card produces depends on that card
 #   depends_on [..]                optional: other card keys, or "owner/repo#N"
+#   samples                        optional: sample ids chosen in the card's epic; each is passed to board-create.sh --sample.
 #   epic                           optional: the id of an existing epic; the card is created in it.
 #                                   A value that is not a positive integer, or an epic that does
 #                                   not exist, stops the run before anything is created.
@@ -269,6 +270,7 @@ while IFS= read -r card <&3; do
   cargs=(--state "$STATUS" --acceptance-file "$ACC")
   while IFS= read -r l; do [ -n "$l" ] && cargs+=(--label "$l"); done < <(jq -r '(.labels // [])[]' <<<"$card")
   e="$(jq -r 'if .epic == null then empty else .epic | floor end' <<<"$card")"; [ -z "$e" ] || cargs+=(--epic "$e")
+  while IFS= read -r s; do [ -n "$s" ] && cargs+=(--sample "$s"); done < <(jq -r '(.samples // [])[] | select(type == "string")' <<<"$card")
   while IFS= read -r d; do [ -n "$d" ] && cargs+=(--blocked-by "$d"); done < <(jq -r --argjson refs "$REFS" --arg repo "$FLEET_REPO" '
     .deps[] | ($refs[.] // .)
     | if test("^#[0-9]+$") then .[1:]

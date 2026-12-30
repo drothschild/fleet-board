@@ -945,6 +945,7 @@ async function openDrawer(n, opener) {
     blk: [],
     pr: null,
     epic: null,
+    samples: [],
     epics: [],
     opener: opener || (prev ? prev.opener : document.activeElement),
     seq: prev ? prev.seq + 1 : 1,
@@ -977,7 +978,7 @@ async function openDrawer(n, opener) {
 }
 
 const DRAWER_FIELDS = ["dr-title", "dr-state", "dr-body", "dr-label-input", "dr-acc-input", "dr-blk-input",
-  "dr-epic-pick", "dr-pr-edit", "dr-pr-clear", "dr-pr-input", "dr-pr-done", "dr-comment", "dr-comment-btn"];
+  "dr-epic-pick", "dr-sample-pick", "dr-pr-edit", "dr-pr-clear", "dr-pr-input", "dr-pr-done", "dr-comment", "dr-comment-btn"];
 
 // clearDrawer(n): empties every field, the comment box and the label input,
 // and disables them until renderDrawer fills them, so nothing typed or shown
@@ -996,6 +997,9 @@ function clearDrawer(n) {
   $("dr-repo").hidden = true;
   $("dr-epic").replaceChildren();
   $("dr-epic-pick").replaceChildren();
+  $("dr-samples").replaceChildren();
+  $("dr-sample-pick").replaceChildren();
+  $("dr-samples-field").hidden = true;
   $("dr-preview").replaceChildren();
   $("dr-labels").replaceChildren();
   $("dr-acc").replaceChildren();
@@ -1083,7 +1087,7 @@ function renderDrawer(card) {
   const isNew = card === null;
   d.card = card;
   d.base = isNew
-    ? { title: "", body: "", labels: [], state: "backlog", acceptance: [], blocked_by: [], pr_url: null, epic: null }
+    ? { title: "", body: "", labels: [], state: "backlog", acceptance: [], blocked_by: [], pr_url: null, epic: null, samples: [] }
     : {
         title: card.title || "",
         body: typeof card.body === "string" ? card.body : "",
@@ -1093,12 +1097,14 @@ function renderDrawer(card) {
         blocked_by: (Array.isArray(card.blocked_by) ? card.blocked_by : []).slice(),
         pr_url: typeof card.pr_url === "string" && card.pr_url ? card.pr_url : null,
         epic: card.epic && Number.isInteger(card.epic.id) ? card.epic.id : null,
+        samples: (Array.isArray(card.samples) ? card.samples : []).slice(),
       };
   d.labels = d.base.labels.slice();
   d.acc = d.base.acceptance.slice();
   d.blk = d.base.blocked_by.slice();
   d.pr = d.base.pr_url;
   d.epic = d.base.epic;
+  d.samples = d.base.samples.slice();
   setDrawerFields(true);
 
   const drawer = $("drawer");
@@ -1121,6 +1127,7 @@ function renderDrawer(card) {
   renderHold(card);
   renderStack(card);
   renderEpic(card);
+  renderCardSamples();
   setAcceptError("");
   syncAccept();
   renderPremise();
@@ -1173,6 +1180,55 @@ function renderEpic(card) {
     view.appendChild(a);
   }
   fillEpicPicker();
+}
+
+// renderCardSamples(): the card's samples as links to their pages, a Remove button for each, and a picker that adds
+// one of the epic's other chosen samples. Hidden for a card with no epic.
+function renderCardSamples() {
+  const d = S.drawer;
+  const field = $("dr-samples-field");
+  const list = $("dr-samples");
+  const pick = $("dr-sample-pick");
+  if (!d) return;
+  const known = {};
+  ((d.card && Array.isArray(d.card.epic_samples)) ? d.card.epic_samples : []).forEach(function (s) { known[s.sid] = s; });
+  list.replaceChildren();
+  d.samples.forEach(function (sid) {
+    const s = known[sid];
+    const li = el("li", "dr-sample");
+    if (s && s.href) {
+      const a = el("a", "dr-sample-link", s.title || sid);
+      a.setAttribute("href", s.href);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener");
+      li.appendChild(a);
+    } else {
+      li.appendChild(el("span", "dr-sample-name", s ? s.title || sid : sid));
+    }
+    const rm = el("button", "text-btn dr-sample-remove", "Remove");
+    rm.setAttribute("type", "button");
+    rm.setAttribute("aria-label", "Remove sample " + (s ? s.title || sid : sid));
+    rm.addEventListener("click", function () {
+      d.samples = d.samples.filter(function (x) { return x !== sid; });
+      renderCardSamples();
+      updateDirty();
+    });
+    li.appendChild(rm);
+    list.appendChild(li);
+  });
+  const frag = document.createDocumentFragment();
+  const none = el("option", null, "Add a sample…");
+  none.value = "";
+  frag.appendChild(none);
+  Object.keys(known).forEach(function (sid) {
+    if (d.samples.indexOf(sid) !== -1) return;
+    const opt = el("option", null, known[sid].title || sid);
+    opt.value = sid;
+    frag.appendChild(opt);
+  });
+  pick.replaceChildren(frag);
+  pick.value = "";
+  field.hidden = d.n === null || d.epic === null || (d.samples.length === 0 && pick.children.length <= 1);
 }
 
 // fillEpicPicker(): None plus every open epic, and the card's current epic even when it is not listed.
@@ -1783,6 +1839,7 @@ function drawerEdits() {
     blocked_by: d.blk.slice(),
     pr_url: d.pr,
     epic: d.epic,
+    samples: d.samples.slice(),
   };
 }
 
@@ -1797,7 +1854,8 @@ function isDirty() {
   const e = drawerEdits();
   return e.title !== d.base.title || e.body !== d.base.body || e.state !== d.base.state ||
     !same(e.labels, d.base.labels) || !same(e.acceptance, d.base.acceptance) ||
-    !same(e.blocked_by, d.base.blocked_by) || e.pr_url !== d.base.pr_url || e.epic !== d.base.epic;
+    !same(e.blocked_by, d.base.blocked_by) || e.pr_url !== d.base.pr_url || e.epic !== d.base.epic ||
+    !same(e.samples, d.base.samples);
 }
 
 // updateDirty(): Save is the page's one filled button only while there is
@@ -1883,6 +1941,7 @@ async function saveDrawer() {
   if (!same(e.blocked_by, d.base.blocked_by)) patch.blocked_by = e.blocked_by;
   if (e.pr_url !== d.base.pr_url) patch.pr_url = e.pr_url;
   if (e.epic !== d.base.epic) patch.epic = e.epic;
+  if (!same(e.samples, d.base.samples)) patch.samples = e.samples;
   if (Object.keys(patch).length) {
     const r = await writeApi("PATCH", "/api/cards/" + n, patch);
     if (!r.ok) {
@@ -2127,6 +2186,17 @@ function bindDrawer() {
     if (!d) return;
     const v = $("dr-epic-pick").value;
     d.epic = v === "" ? null : Number(v);
+    if (d.epic !== d.base.epic) d.samples = [];   // a sample belongs to its epic; the server drops them too
+    else d.samples = d.base.samples.slice();
+    renderCardSamples();
+    updateDirty();
+  });
+  $("dr-sample-pick").addEventListener("change", function () {
+    const d = S.drawer;
+    const v = $("dr-sample-pick").value;
+    if (!d || v === "" || d.samples.indexOf(v) !== -1) return;
+    d.samples = d.samples.concat([v]);
+    renderCardSamples();
     updateDirty();
   });
   $("dr-body").addEventListener("input", function () {

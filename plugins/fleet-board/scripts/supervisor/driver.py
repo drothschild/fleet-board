@@ -1357,9 +1357,36 @@ class CardDriver:
         text = 'E%d: %s\n\n### Intent\n%s\n\n### Design (revision %d)\n%s' % (
             epic, _first_line(str(view.get('title') or '')), str(view.get('intent') or '').strip('\n') or 'none',
             rev, str(view.get('design') or '').strip('\n') or 'none')
+        lines = self._sample_lines(c, card, epic, view)
+        if lines:
+            text += '\n\n### Samples\n' + '\n'.join(lines)
         if log:
             text += '\n\n### As-built log\n' + self._epic_log_text(view.get('log'))
         return text
+
+    _SAMPLE_FILES = {'html': 'index.html', 'svg': 'image.svg'}
+
+    def _sample_lines(self, c, card, epic, view):
+        """One `- <title>: <absolute path>` line for each sample the card names. A sample the epic no longer lists,
+        or whose file is gone, is left out with one event."""
+        wanted = card.get('samples')
+        if not isinstance(wanted, list):
+            return []
+        listed = {s.get('sid'): s for s in view.get('samples') or [] if isinstance(s, dict)}
+        board_dir = (c.config.get('board') or {}).get('dir') or _markers.DEFAULT_DIR
+        lines = []
+        for sid in wanted:
+            if not isinstance(sid, str):
+                continue
+            sample = listed.get(sid)
+            name = self._SAMPLE_FILES.get(sample.get('kind')) if sample else None
+            path = os.path.abspath(str(self.root / board_dir / 'epics' / str(epic) / 'samples' / sid / name)) if name else None
+            if not path or not os.path.isfile(path):
+                self.state.event('epic', card=c.n, message='sample %s of E%d no longer exists for C%d' % (sid, epic, c.n))
+                continue
+            title = _first_line(str(sample.get('title') or '')) or sid
+            lines.append('- %s: %s' % (title, path))
+        return lines
 
     def _role_attention(self, c, role, reason):
         """Hold the card for a person: note.role_guard stops the planner until it is cleared."""
