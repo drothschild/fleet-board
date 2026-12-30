@@ -249,6 +249,22 @@ NEWEPIC="$(jq -r .epic "$BODY_FILE")"
 check "epic.sh read lists the sample chosen before" "$(epicread "$NEWEPIC" | jq -c '[.samples[].sid]')" "[\"$PS\"]"
 check "the epic holds its file" "$(cat "$B/epics/$NEWEPIC/samples/$PS/index.html" 2>/dev/null)" "$HTML_A"
 
+echo "Case: epic.sh choose-sample run inside a session is blocked by the gate"
+GATE_REPO="$(cd -P "$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXX")" && pwd)"
+git init -q "$GATE_REPO"
+printf 'board:\n  repo: acme/toy\nmerge:\n  policy: human\nworktrees:\n  dir: .fw\n' > "$GATE_REPO/.fleet-board.yml"
+GATE_PAYLOAD="$(jq -cn --arg d "$GATE_REPO" --arg c "bash scripts/epic.sh choose-sample 1 a" \
+  '{session_id:"t",hook_event_name:"PreToolUse",cwd:$d,tool_name:"Bash",tool_input:{command:$c},tool_use_id:"toolu_t"}')"
+printf '%s' "$GATE_PAYLOAD" > "$TMP/gate-payload.json"
+GATE_ERR="$(bash "$SCRIPT_DIR/../hooks/gate.sh" < "$TMP/gate-payload.json" 2>&1 >/dev/null)"
+GATE_EXIT=$?
+rm -rf "$GATE_REPO"
+check "the gate exits 2 on epic.sh choose-sample" "$GATE_EXIT" 2
+case "$GATE_ERR" in
+  *"only a person or the supervisor changes an epic"*) pass "the gate names the epic rule" ;;
+  *) fail "the gate names the epic rule" "stderr: $GATE_ERR" ;;
+esac
+
 echo "Case: the chat draws two samples of one turn as Option A and Option B"
 command -v node >/dev/null 2>&1 || { echo "skipped: node not on PATH"; echo "passed: $PASS failed: $FAIL"; [ "$FAIL" -eq 0 ]; exit; }
 DRIVER="$TMP/driver.js"
