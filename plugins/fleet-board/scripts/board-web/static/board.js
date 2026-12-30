@@ -2705,6 +2705,9 @@ function renderTurns() {
       }
       box.appendChild(rw);
     }
+    if (typeof t.design_proposal === "string" && t.design_proposal && S.pl.id) {
+      box.appendChild(renderDesignProposal(S.pl.id, t.design_proposal));
+    }
     if (Array.isArray(t.dropped) && t.dropped.length) {
       const dropped = el("div", "pl-dropped");
       for (const d of t.dropped) {
@@ -2714,6 +2717,99 @@ function renderTurns() {
     }
   }
   box.scrollTop = box.scrollHeight;
+}
+
+// The lines of a and b that are not in their longest common run of lines: [removed indexes of a, added indexes of b].
+function lineDiff(a, b) {
+  const m = a.length, n = b.length;
+  const t = [];
+  for (let i = 0; i <= m; i++) t.push(new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    }
+  }
+  const removed = [], added = [];
+  let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) { i++; j++; }
+    else if (t[i + 1][j] >= t[i][j + 1]) removed.push(i++);
+    else added.push(j++);
+  }
+  while (i < m) removed.push(i++);
+  while (j < n) added.push(j++);
+  return [removed, added];
+}
+
+function designColumn(title, text, marked, cls) {
+  const col = el("div", "pl-design-col");
+  col.appendChild(el("div", "pl-design-title", title));
+  const lines = text.replace(/\n$/, "").split("\n");
+  const mark = new Set(marked);
+  const body = el("div", "pl-design-text");
+  lines.forEach(function (ln, k) {
+    body.appendChild(el("div", "pl-design-line" + (mark.has(k) ? " " + cls : ""), ln === "" ? " " : ln));
+  });
+  col.appendChild(body);
+  return col;
+}
+
+// renderDesignProposal(id, pid): the proposed design beside the current one with the changed lines marked, and
+// Approve and Reject while it is open; a settled one shows its outcome. The proposal is fetched once, and again
+// after a button settles it.
+function renderDesignProposal(id, pid) {
+  const wrap = el("div", "pl-design");
+  wrap.dataset.pid = pid;
+  const pl = S.pl;
+  if (!pl.designs) pl.designs = {};
+  const d = pl.designs[pid];
+  if (!d) {
+    wrap.appendChild(el("div", "pl-design-loading", "Loading the proposed design…"));
+    if (!pl.designLoading) pl.designLoading = {};
+    if (!pl.designLoading[pid]) {
+      pl.designLoading[pid] = true;
+      loadDesign(pl, id, pid);
+    }
+    return wrap;
+  }
+  wrap.appendChild(el("div", "pl-design-head", "Design proposed for the epic (based on revision " + d.base_rev + ")"));
+  const diff = lineDiff(String(d.current).replace(/\n$/, "").split("\n"), String(d.text).replace(/\n$/, "").split("\n"));
+  const cols = el("div", "pl-design-cols");
+  cols.appendChild(designColumn("Current (revision " + d.current_rev + ")", String(d.current), diff[0], "pl-design-removed"));
+  cols.appendChild(designColumn("Proposed", String(d.text), diff[1], "pl-design-added"));
+  wrap.appendChild(cols);
+  if (d.status === "open") {
+    const bar = el("div", "pl-design-actions");
+    bar.appendChild(epicButton("Approve", "pl-design-approve", function () { settleDesign(pl, id, pid, "approve", wrap); }));
+    bar.appendChild(epicButton("Reject", "pl-design-reject", function () { settleDesign(pl, id, pid, "reject", wrap); }));
+    wrap.appendChild(bar);
+  } else {
+    wrap.appendChild(el("div", "pl-design-outcome", "This design was " + String(d.status) + "."));
+  }
+  return wrap;
+}
+
+async function loadDesign(pl, id, pid) {
+  const r = await writeApi("GET", "/api/architect/" + encodeURIComponent(id) + "/design/" + encodeURIComponent(pid));
+  if (S.pl !== pl) return;
+  delete pl.designLoading[pid];
+  if (r.ok && r.data && typeof r.data === "object") pl.designs[pid] = r.data;
+  else pl.designs[pid] = {status: "unavailable", base_rev: "?", current_rev: "?", text: "", current: ""};
+  renderTurns();
+}
+
+async function settleDesign(pl, id, pid, verb, wrap) {
+  for (const b of wrap.querySelectorAll ? wrap.querySelectorAll("button") : []) b.disabled = true;
+  const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(id) + "/design/" + encodeURIComponent(pid) + "/" + verb, {});
+  if (S.pl !== pl) return;
+  if (!r.ok) {
+    pl.designError = errorText(r);
+    await loadDesign(pl, id, pid);
+    const box = $("pl-transcript");
+    box.appendChild(el("div", "pl-dropped-item", String(pl.designError)));
+    return;
+  }
+  await loadDesign(pl, id, pid);
 }
 
 // A draft's editable fields: [key, label, kind]; list fields are one item a line (depends_on: numbers).

@@ -52,6 +52,10 @@ conversation belongs to that epic.
 - The epic's as-built log records what was actually built. Where the log and
   the design differ, treat the log as fact and the design as the plan it left.
 - When you propose a change, say which cards it touches by number.
+- To change the epic's design, write the whole new design to `design.md` in your
+  outbox, never a patch, and never restate the intent in it. The owner approves or
+  rejects it in the chat; you never edit the design yourself. An empty file, or one
+  over 200 KiB, is dropped.
 - Say when a change collides with another epic (it names the same Scope paths)
   or waits on a card of another epic. `other_epics` lists each open epic's
   intent summary, open Scope paths and the cards its children wait on.

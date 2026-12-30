@@ -1218,3 +1218,13 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .pl-draft-all { display: flex; gap: 8px; align-items: center; }
 .pl-draft-link { font-weight: 600; }
 .pl-dropped { font-size: 12px; opacity: .75; align-self: flex-start; }
+.pl-design { border: 1px solid var(--border, #ccc); border-radius: 6px; padding: 8px; background: var(--panel); align-self: stretch; display: flex; flex-direction: column; gap: 6px; }
+.pl-design-head { font-weight: 600; font-size: 12px; }
+.pl-design-cols { display: flex; gap: 8px; }
+.pl-design-col { flex: 1 1 0; min-width: 0; }
+.pl-design-title { font-size: 11px; opacity: .75; }
+.pl-design-text { font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pl-design-added { background: rgba(46, 160, 67, .25); }
+.pl-design-removed { background: rgba(248, 81, 73, .25); }
+.pl-design-actions { display: flex; gap: 8px; }
+.pl-design-outcome { font-size: 12px; font-weight: 600; }
