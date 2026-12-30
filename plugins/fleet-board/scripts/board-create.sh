@@ -46,13 +46,18 @@ while [ $# -gt 0 ]; do
     [ $# -gt 0 ] || fb_die 2 "usage: board-create.sh <title> <body-file> [--epic ID]"
     LABELS+=("--epic" "$1")
     shift
+  elif [ "$1" = "--sample" ]; then
+    shift
+    [ $# -gt 0 ] && [ -n "$1" ] || fb_die 2 "usage: board-create.sh <title> <body-file> [--sample SID]..."
+    LABELS+=("--sample" "$1")
+    shift
   elif [ "$1" = "--repo" ]; then
     shift
     [ $# -gt 0 ] && [ -n "$1" ] || fb_die 2 "usage: board-create.sh <title> <body-file> [--repo OWNER/NAME]"
     LABELS+=("--repo" "$1")
     shift
   else
-    fb_die 2 "usage: board-create.sh <title> <body-file> [--label L]... [--state S] [--acceptance-file F] [--blocked-by N]... [--repo R] [--epic ID] [--followup-file F]"
+    fb_die 2 "usage: board-create.sh <title> <body-file> [--label L]... [--state S] [--acceptance-file F] [--blocked-by N]... [--repo R] [--epic ID] [--sample SID]... [--followup-file F]"
   fi
 done
 
