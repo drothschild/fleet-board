@@ -2708,6 +2708,7 @@ function renderTurns() {
     if (typeof t.design_proposal === "string" && t.design_proposal && S.pl.id) {
       box.appendChild(renderDesignProposal(S.pl.id, t.design_proposal));
     }
+    if (Array.isArray(t.samples) && t.samples.length && S.pl.id) box.appendChild(renderSamples(S.pl, t.samples));
     if (Array.isArray(t.dropped) && t.dropped.length) {
       const dropped = el("div", "pl-dropped");
       for (const d of t.dropped) {
@@ -2852,6 +2853,40 @@ function renderDesignProposal(id, pid) {
   return wrap;
 }
 
+function syncChosenSamples(pl, data) {
+  pl.chosenSamples = {};
+  if (Array.isArray(data.chosen_samples)) data.chosen_samples.forEach(function (sid) { pl.chosenSamples[sid] = true; });
+}
+
+// renderSamples(pl, sids): each sample of a turn as a link to its own route, in a new tab, with a Choose control.
+// Several sit side by side as Option A, Option B. The route serves the sample under a sandbox policy.
+function renderSamples(pl, sids) {
+  const wrap = el("div", "pl-samples");
+  const chosen = pl.chosenSamples || (pl.chosenSamples = {});
+  sids.forEach(function (sid, i) {
+    const cell = el("div", "pl-sample");
+    cell.dataset.sid = sid;
+    const a = el("a", "pl-sample-link", "Option " + String.fromCharCode(65 + i % 26));
+    a.setAttribute("href", "/samples/" + encodeURIComponent(pl.id) + "/" + encodeURIComponent(sid) + "/");
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener");
+    cell.appendChild(a);
+    const btn = epicButton(chosen[sid] ? "Chosen" : "Choose", "pl-sample-choose", async function () {
+      btn.disabled = true;
+      const want = !chosen[sid];
+      const r = await writeApi("POST", "/api/architect/" + encodeURIComponent(pl.id) + "/samples/" + encodeURIComponent(sid) + "/choose", { chosen: want });
+      if (S.pl !== pl) return;
+      if (!r.ok) { showToast(errorText(r), "error"); btn.disabled = false; return; }
+      chosen[sid] = want;
+      renderTurns();
+    });
+    if (chosen[sid]) btn.title = "Click to clear the choice";
+    cell.appendChild(btn);
+    wrap.appendChild(cell);
+  });
+  return wrap;
+}
+
 async function loadDesign(pl, id, pid) {
   const r = await writeApi("GET", "/api/architect/" + encodeURIComponent(id) + "/design/" + encodeURIComponent(pid));
   if (S.pl !== pl) return;
@@ -2985,6 +3020,7 @@ async function refreshPlannerTurns(pl) {
   const r = await writeApi("GET", "/api/architect/" + encodeURIComponent(pl.id));
   if (S.pl !== pl || !r.ok || !Array.isArray(r.data.turns)) return;
   pl.turns = r.data.turns.filter(function (t) { return t && typeof t === "object"; });
+  syncChosenSamples(pl, r.data);
   renderTurns();
 }
 
@@ -3174,6 +3210,7 @@ async function reopenPlanner(pl, id) {
   pl.pending = [];
   syncAttachControl(pl);
   pl.turns = r.data.turns.filter(function (t) { return t && typeof t === "object"; });
+  syncChosenSamples(pl, r.data);
   renderTurns();
   setPlannerBusy(r.data.running === true);
   if (r.data.running === true) pl.timer = setTimeout(function () { pollPlanner(pl); }, PLANNER_POLL_MS);
@@ -3239,6 +3276,7 @@ async function pollPlanner(pl) {
   }
   if (Array.isArray(r.data.turns)) {
     pl.turns = r.data.turns.filter(function (t) { return t && typeof t === "object"; });
+  syncChosenSamples(pl, r.data);
     renderTurns();
   }
   setPlannerBusy(false);
@@ -4285,6 +4323,7 @@ async function showEpicPage(id, seq) {
   left.appendChild(epicLog(e, kids));
   right.appendChild(epicIntent(e, reload));
   right.appendChild(epicDesign(e));
+  if (Array.isArray(e.samples) && e.samples.length) right.appendChild(epicSamples(e));
   cols.appendChild(left);
   cols.appendChild(right);
 
@@ -4463,6 +4502,25 @@ function epicIntent(e, reload) {
   box.appendChild(head);
   box.appendChild(text);
   box.appendChild(edit);
+  return box;
+}
+
+// epicSamples(e): the chosen sample layouts, each a link to the file with its date and the short commit it was made at.
+function epicSamples(e) {
+  const box = el("section", "epic-box epic-samples");
+  box.appendChild(el("h3", "epic-box-title", "Samples"));
+  for (const s of e.samples) {
+    const row = el("p", "epic-sample");
+    const a = el("a", null, String(s.title || s.sid));
+    a.setAttribute("href", "/samples/" + encodeURIComponent(e.conversation || "") + "/" + encodeURIComponent(s.sid) + "/");
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener");
+    row.appendChild(a);
+    const parts = [epicDate(s.made_at)];
+    if (typeof s.head === "string" && s.head) parts.push("at " + s.head.slice(0, 7));
+    row.appendChild(document.createTextNode(" · " + parts.filter(Boolean).join(" · ")));
+    box.appendChild(row);
+  }
   return box;
 }
 

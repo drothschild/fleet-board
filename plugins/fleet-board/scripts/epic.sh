@@ -14,6 +14,7 @@
 #   epic.sh pending
 #   epic.sh relations <id>|--all
 #   epic.sh report <id>
+#   epic.sh choose-sample <id> <sid> [--clear]
 #
 # create prints {"id": <id>}. A non-empty design file becomes design.md (design_rev 1).
 # read prints the stored epic plus design (text of design.md), log (the lines of log.jsonl),
@@ -50,13 +51,17 @@
 # the first paragraph of the intent, a count per progress state, then Cards, Blocked, Waiting,
 # Departures and Other epics. A section with nothing in it prints None.
 #
+# choose-sample copies the sample <sid> of the epic's conversation (its file and meta.json, with chosen
+# true) to <epic dir>/samples/<sid>/; --clear removes that copy. read lists the chosen ones as
+# samples: [{sid, title, kind, made_at, head}], by made_at.
+#
 # Exit codes: 0 done, 1 failure, 2 usage, 3 the epic does not exist, 4 record's
 # --expect-rev differs from the stored design_rev.
 set -uo pipefail
 unset CDPATH
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/board-lib.sh"
 
-USAGE="usage: epic.sh create --title-file <f> [--intent-file <f>] [--design-file <f>] [--repo <r>] | read <id> | list [--all] | set-intent <id> <file> | set-state <id> open|closed | clear-attention <id> <index> | record <id> <card> <json-file> [--design-file <f>] [--expect-rev <n>] | approve-design <id> <file> | fail <id> <card> | pending | relations <id>|--all | report <id>"
+USAGE="usage: epic.sh create --title-file <f> [--intent-file <f>] [--design-file <f>] [--repo <r>] | read <id> | list [--all] | set-intent <id> <file> | set-state <id> open|closed | clear-attention <id> <index> | record <id> <card> <json-file> [--design-file <f>] [--expect-rev <n>] | approve-design <id> <file> | fail <id> <card> | pending | relations <id>|--all | report <id> | choose-sample <id> <sid> [--clear]"
 [ $# -ge 1 ] || fb_die 2 "$USAGE"
 VERB="$1"; shift
 
@@ -134,12 +139,27 @@ case "$VERB" in
   pending)
     [ $# -eq 0 ] || fb_die 2 "$USAGE"
     ;;
+  choose-sample)
+    [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --clear ]; } || fb_die 2 "$USAGE"
+    valid_id "$1" || fb_die 2 "epic id must be a positive integer, got: $1"
+    case "$2" in s[0-9]*) case "${2#s}" in *[!0-9]*) fb_die 2 "sample id must look like s1, got: $2" ;; esac ;;
+      *) fb_die 2 "sample id must look like s1, got: $2" ;; esac
+    ID="$1"; ARG="$2"; [ $# -eq 3 ] && ALL=1
+    ;;
   *) fb_die 2 "$USAGE" ;;
 esac
 
 fb_load_config
 . "$FB_SCRIPTS/adapters/local/local-lib.sh"
 . "$FB_SCRIPTS/adapters/local/epic-lib.sh"
+
+# epic_samples <epic dir>: prints the chosen samples as [{sid, title, kind, made_at, head}]
+epic_samples() {
+  set -- "$1"/samples/*/meta.json
+  [ -e "$1" ] || { echo '[]'; return 0; }
+  jq -s -c '[.[] | select(type == "object" and (.sid | type) == "string")
+             | {sid, title, kind, made_at, head: (.head // null)}] | sort_by(.made_at, .sid)' "$@" 2>/dev/null || echo '[]'
+}
 
 # epic_view <id>: prints the epic with design, log, children, progress and effective_state.
 # One jq pass over the card files; never a process per card.
@@ -153,7 +173,7 @@ epic_view() {
   cards="$(fl_cards_dir)"
   set -- "$cards"/*.json
   [ -e "$1" ] || set -- /dev/null
-  jq -s -c --argjson id "$id" --rawfile design "$design_f" --rawfile lograw "$log_f" --argjson stages "$stages" \
+  jq -s -c --argjson id "$id" --argjson samples "$(epic_samples "$dir")" --rawfile design "$design_f" --rawfile lograw "$log_f" --argjson stages "$stages" \
     --slurpfile epic "$dir/epic.json" '
     [.[] | select(type == "object")] as $cards
     | [$lograw | split("\n")[] | select(length > 0) | (fromjson? // empty) | select(type == "object")] as $log
@@ -173,7 +193,7 @@ epic_view() {
              blocked_by: [(.blocked_by | arrays)[] | numbers], progress: prog}) as $kids
     | ($log | map(.card)) as $logged
     | ($epic[0]) + {
-        design: $design, log: $log, children: $kids,
+        design: $design, log: $log, children: $kids, samples: $samples,
         progress: ($kids | {waiting: 0, ready: 0, in_flight: 0, blocked: 0, done: 0, dropped: 0} as $z
                    | reduce .[] as $k ($z; .[$k.progress] += 1)),
         effective_state:
@@ -503,6 +523,29 @@ case "$VERB" in
       || fb_die 1 "cannot count a failure for C$CARD in E$ID"
     write_failures "$DIR" "$F" || fb_die 1 "cannot write $DIR/failures.json"
     jq --arg c "$CARD" '.[$c]' <<<"$F"
+    ;;
+  choose-sample)
+    require_epic "$ID"
+    DIR="$(fl_epic_dir "$ID")"
+    TMPD=""
+    trap '[ -z "$TMPD" ] || rm -rf "$TMPD"; [ -z "${FB_EPIC_LOCK:-}" ] || fb_lock_release "$FB_EPIC_LOCK"' EXIT
+    fl_epic_lock "$ID"
+    require_epic "$ID"
+    if [ "$ALL" = 1 ]; then
+      rm -rf "$DIR/samples/$ARG" || fb_die 1 "cannot remove sample $ARG of E$ID"
+    else
+      SRC="$DIR/conversation/samples/$ARG"
+      [ -f "$SRC/meta.json" ] && [ ! -L "$SRC" ] || fb_die 1 "epic E$ID has no sample $ARG in its conversation"
+      mkdir -p "$DIR/samples" || fb_die 1 "cannot create $DIR/samples"
+      TMPD="$(mktemp -d "$DIR/samples/.tmp.XXXXXX")" || fb_die 1 "cannot write in $DIR/samples"
+      for f in index.html image.svg; do
+        [ ! -f "$SRC/$f" ] || cat "$SRC/$f" > "$TMPD/$f" || fb_die 1 "cannot copy $SRC/$f"
+      done
+      jq '.chosen = true' "$SRC/meta.json" > "$TMPD/meta.json" || fb_die 1 "cannot read $SRC/meta.json"
+      rm -rf "$DIR/samples/$ARG"
+      mv "$TMPD" "$DIR/samples/$ARG" || fb_die 1 "cannot write sample $ARG of E$ID"
+      TMPD=""
+    fi
     ;;
   pending)
     ED="$(fl_epics_dir)"
